@@ -665,107 +665,6 @@ def _machine_ram_gb() -> float:
 
 
 @app.command()
-def doctor(vault: Optional[Path] = typer.Option(None, help="Vault path to check")):
-    """Diagnose your setup in one command: key, vault, database, search."""
-    from ..config import load_config
-
-    ok = True
-
-    def check(label: str, passed: bool, detail: str = "") -> bool:
-        mark = "[green]✔[/green]" if passed else "[red]✘[/red]"
-        console.print(f" {mark} {label}" + (f" · {detail}" if detail else ""))
-        return passed
-
-    cfg = load_config(vault=vault)
-
-    # 1. vault
-    try:
-        v = cfg.resolved_vault()
-        n_md = sum(1 for _ in v.rglob("*.md"))
-        ok &= check("vault", v.is_dir(), f"{v} ({n_md} .md files)")
-    except Exception as e:
-        ok = check("vault", False, str(e))
-        v = None
-
-    # 2. provider + live round-trip. Keyless is a supported tier, not a
-    # failure: lexical search (BM25 + link graph) works without any key.
-    try:
-        provider = cfg.resolved_provider()
-        model = cfg.active_embed_model()
-        tier = ("Harrier 1024d · 로컬 고품질" if "harrier" in model.lower()
-                else "e5-small-ko 384d · 로컬 경량" if "e5" in model.lower() or "minilm" in model.lower() or "multilingual" in model.lower()
-                else f"{model} · 클라우드" if provider in ("gemini", "openai")
-                else model)
-        check("provider", True, f"{provider}  ({tier})")
-        try:
-            eng = _engine(vault)
-            vec = eng.llm.embed(["lemory doctor ping"])
-            ok &= check("시맨틱 임베딩", vec.shape[-1] == cfg.active_embed_dim(),
-                        f"@{vec.shape[-1]}d 동작 확인")
-        except Exception as e:
-            ok = check("시맨틱 임베딩", False, str(e)[:120])
-        # answers (ask) need a generator: a cloud key, or on-device Gemma 4
-        # (llama.cpp) in the local tier — embeddings alone do not answer
-        from ..providers import gemma
-        local_brain = provider == "local" and gemma.available()[0]
-        cloud_answers = bool(cfg.resolved_anthropic_key() or cfg.resolved_gemini_key()
-                             or cfg.resolved_openai_key())
-        ask_ok = provider in ("gemini", "openai") or local_brain or cloud_answers
-        if ask_ok:
-            detail = ("Gemma 4 온디바이스" if local_brain and not cloud_answers
-                      else "Claude (Anthropic 키)" if cfg.resolved_llm_provider() == "anthropic"
-                      else "사용 가능")
-            check("답변 생성 (ask)", True, detail)
-        else:
-            console.print(' [yellow]⚠[/yellow] 답변 생성 (ask) · 검색은 되지만 ask는 답변 모델이 필요합니다: '
-                          '온디바이스 Gemma 4(pip install "lemory\\[llama]") 또는 ANTHROPIC_API_KEY / GEMINI_API_KEY')
-        # upgrade hint: on the light local tier, Harrier is a keyless win
-        if "e5" in model.lower() or "minilm" in model.lower() or "multilingual" in model.lower():
-            console.print(" [dim]↑ 한국어 검색 품질을 더 올리려면: pip install \"lemory\\[llama]\" "
-                          "(Harrier 1024d, 데몬 없음) 후 lemory index[/dim]")
-    except RuntimeError:
-        console.print(
-            " [yellow]⚠[/yellow] provider · 로컬 임베더 없음(희귀): 렉시컬 모드로 동작 중 "
-            "(BM25+링크 그래프). 시맨틱 검색을 켜려면 [bold]pip install \"lemory\\[local]\"[/bold] "
-            "(또는 [bold]lemory\\[llama][/bold]) 후 다음 색인에서 자동 활성화")
-
-    # 3. sqlite features
-    import sqlite3
-    try:
-        c = sqlite3.connect(":memory:")
-        c.execute("CREATE VIRTUAL TABLE t USING fts5(x)")
-        ok &= check("sqlite FTS5", True, sqlite3.sqlite_version)
-    except Exception as e:
-        ok = check("sqlite FTS5", False, str(e))
-
-    # 4. index state (empty is a to-do, not a failure)
-    if v is not None:
-        try:
-            eng = _engine(vault)
-            st = eng.status()
-            if st["documents"] > 0:
-                check("index", True,
-                      f"{st['documents']} docs / {st['chunks']} chunks / {st['links']} links")
-                # probe with the vault's own top note title, so a healthy
-                # index can't return 0 and pass anyway
-                docs = eng.store.all_docs()
-                probe = docs[0].title if docs else "test"
-                hits = eng.search(probe, k=1)
-                ok &= check("search", bool(hits), f"returned {len(hits)} hit(s) for '{probe}'")
-            else:
-                console.print(" [yellow]⚠[/yellow] index · empty, run [bold]lemory index[/bold] to build it")
-        except Exception as e:
-            ok = check("index", False, str(e)[:120])
-
-    console.print()
-    if ok:
-        console.print("[green]all good[/green] · try: [bold]lemory ask \"요새 내가 뭐 했지?\"[/bold]")
-    else:
-        console.print("[yellow]fix the ✘ items above and re-run[/yellow] [bold]lemory doctor[/bold]")
-        raise typer.Exit(1)
-
-
-@app.command()
 def recent(
     vault: Optional[Path] = typer.Option(None),
     days: int = typer.Option(7, help="Look-back window in days"),
@@ -1472,12 +1371,17 @@ def doctor_cmd(vault: Optional[Path] = typer.Option(None)):
     import sqlite3
     import time as _time
 
-    rows: list[tuple[bool, str]] = []
+    # one diagnosis (an older, never-reached duplicate was merged in here):
+    # ✔ works · ⚠ works without it / a next step · ✘ broken
+    rows: list[tuple[bool | None, str]] = []
 
     def check(ok: bool, label: str):
         rows.append((ok, label))
 
-    from ..config import load_config
+    def warn(label: str):
+        rows.append((None, label))
+
+    from ..config import answer_setup_hint, has_module, load_config
 
     try:
         cfg = load_config(vault=vault)
@@ -1496,6 +1400,7 @@ def doctor_cmd(vault: Optional[Path] = typer.Option(None)):
         check(False, f"vault: {e}")
         v = None
 
+    db_ok = False
     try:
         # path only: resolved_data_dir() would mkdir, and a diagnosis must
         # never create a vault folder for a mistyped --vault
@@ -1503,6 +1408,7 @@ def doctor_cmd(vault: Optional[Path] = typer.Option(None)):
         if db is None:
             check(False, "index: 볼트가 없어 확인할 수 없습니다")
         elif db.exists():
+            db_ok = True
             c = sqlite3.connect(db)
             integrity = c.execute("PRAGMA integrity_check").fetchone()[0]
             n_docs = c.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
@@ -1511,7 +1417,7 @@ def doctor_cmd(vault: Optional[Path] = typer.Option(None)):
                   f"index: {db} ({n_docs} docs, integrity={integrity}, "
                   f"{db.stat().st_size // 1024 // 1024}MB)")
         else:
-            check(True, f"index: not built yet ({db}) · run `lemory index`")
+            warn(f"index: 아직 없습니다 ({db}) · lemory index 로 만드세요")
     except Exception as e:
         check(False, f"index: {e}")
 
@@ -1532,22 +1438,50 @@ def doctor_cmd(vault: Optional[Path] = typer.Option(None)):
         ms = (_time.monotonic() - t0) * 1000
         check(vec.shape[-1] == cfg.active_embed_dim(),
               f"embedder: {cfg.active_embed_model()} ({vec.shape[-1]}d, first embed {ms:.0f}ms)")
-        try:
-            client.generate("ping", max_output_tokens=1)
-            check(True, f"generator: {cfg.active_llm_model()}")
-        except Exception as e:
-            check(True, f"generator: 없음 (검색은 됨, ask는 불가) · {str(e)[:60]}")
         client.close()
     except Exception as e:
-        check(False, f"embedder: {e} · 의미 검색만 꺼진 상태이고 키워드(BM25)+링크 검색·"
-                     "기록은 그대로 됩니다 (인터넷 연결 후 lemory index 하면 자동으로 켜짐)")
+        warn(f"embedder: {e} · 의미 검색만 꺼진 상태이고 키워드(BM25)+링크 검색·"
+             "기록은 그대로 됩니다 (인터넷 연결 후 lemory index 하면 자동으로 켜짐)")
+
+    for name, label in (("kiwipiepy", "한국어 형태소 분석(Kiwi)"),):
+        if has_module(name):
+            check(True, f"{label}: 사용")
+        else:
+            warn(f"{label}: 없음 · 한글 바이그램으로 검색합니다")
+
+    # an existing index only: building the engine on a fresh vault would
+    # create .lemory/ as a side effect of a diagnosis
+    if v is not None and db_ok:
+        try:
+            eng = _engine(vault)
+            docs = eng.store.all_docs()
+            if docs:
+                # probe with the vault's own note title, so an index that
+                # returns nothing cannot pass
+                probe = docs[0].title
+                hits = eng.search(probe, k=1)
+                check(bool(hits), f"search: '{probe}' → {len(hits)}건")
+            # who answers ask(): never calls a model (no billed ping)
+            st = eng.llm_status()
+            if st.get("available"):
+                check(True, f"답변 모델: {st.get('provider')} · {st.get('model')}")
+            else:
+                warn(f"답변 모델: 없음 · {st.get('detail') or answer_setup_hint()}")
+        except Exception as e:
+            check(False, f"search: {str(e)[:120]}")
 
     ok_all = True
     for ok, label in rows:
-        console.print(("[green]✔[/green] " if ok else "[red]✘[/red] ") + _esc(label))
-        ok_all = ok_all and ok
+        mark = ("[green]✔[/green] " if ok else "[yellow]⚠[/yellow] " if ok is None
+                else "[red]✘[/red] ")
+        console.print(mark + _esc(label))
+        ok_all = ok_all and ok is not False
+    console.print()
     if not ok_all:
+        console.print("[yellow]✘ 항목을 고친 뒤 다시 실행하세요:[/yellow] [bold]lemory doctor[/bold]")
         raise typer.Exit(1)
+    verb = "ask" if any(ok and lbl.startswith("답변 모델") for ok, lbl in rows) else "search"
+    console.print(f'[green]정상[/green] · 해 보기: [bold]lemory {verb} "요새 내가 뭐 했지?"[/bold]')
 
 
 @app.command("backup")

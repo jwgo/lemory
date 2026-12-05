@@ -200,6 +200,15 @@ def cloud_answerer(engine: "Engine") -> bool:
     return lp == "openai" and not (getattr(cfg, "openai_base_url", "") or "").strip()
 
 
+def cards_enabled(engine: "Engine") -> bool:
+    """Entity cards for this answer: cfg.entity_cards forces them on;
+    cfg.entity_cards_cloud turns them on when a cloud model answers."""
+    cfg = engine.cfg
+    if getattr(cfg, "entity_cards", False):
+        return True
+    return bool(getattr(cfg, "entity_cards_cloud", False)) and cloud_answerer(engine)
+
+
 def ask_budget(engine: "Engine", question: str = "",
                k: int | None = None) -> tuple[int, int]:
     """(k, context chars) for one answer. An explicit k wins; then
@@ -283,6 +292,12 @@ def compose(engine: "Engine", question: str,
     budget; `extra` (deep-mode evidence) follows everything, numbered on."""
     if max_chars is None:
         max_chars = ask_budget(engine, question)[1]
+    if getattr(engine.cfg, "ask_skip_ask_logs", True):
+        # a logged 묻기 thread restates earlier AI answers: citing it would
+        # let an answer vouch for itself (it stays findable by search)
+        from ..ingestion.chat_import import is_ask_log
+
+        hits = [h for h in hits if not is_ask_log(engine.cfg, h.path)]
     pins = standing_hits(engine, question)
     if pins:
         ids = {p.chunk_id for p in pins}
@@ -315,13 +330,13 @@ def compose(engine: "Engine", question: str,
             neighbor_chars=engine.cfg.context_neighbor_chars
             if engine.cfg.context_neighbors else 0,
             turn_neighbor_chars=engine.cfg.context_neighbor_chars)
-        if getattr(engine.cfg, "entity_cards", False):
+        if cards_enabled(engine):
             from .entity_cards import entity_cards
 
             share = float(getattr(engine.cfg, "entity_cards_share", 0.15) or 0.0)
             room = min(int(max_chars * share), max_chars - len(context))
             cards = entity_cards(engine, hits, room,
-                                 int(getattr(engine.cfg, "entity_cards_max", 8) or 0))
+                                 int(getattr(engine.cfg, "entity_cards_max", 24) or 0))
             if cards:
                 context = context + "\n" + build_context(
                     cards, max_chars=10**9, start=len(hits) + 1)

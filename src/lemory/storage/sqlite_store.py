@@ -1725,6 +1725,38 @@ class Store:
                 pass
         return out
 
+    def path_map(self) -> dict[str, int]:
+        """Path-style wikilink targets (`[[folder/note]]`, Obsidian's
+        "absolute/relative path" link format) → doc_id: the lowercased vault
+        path without `.md`, plus every trailing part (`sub/note` for
+        `a/sub/note.md`) that names exactly one note."""
+        out: dict[str, int] = {}
+        clash: set[str] = set()
+        for r in self.conn().execute("SELECT id, path FROM documents"):
+            p = str(r["path"]).replace("\\", "/").lower()
+            if p.endswith(".md"):
+                p = p[:-3]
+            parts = p.split("/")
+            for i in range(len(parts) - 1):  # the bare title is title_map's job
+                key = "/".join(parts[i:])
+                if key in out and out[key] != r["id"]:
+                    clash.add(key)
+                out[key] = r["id"]
+        for key in clash:  # a suffix two notes share resolves to neither
+            out.pop(key, None)
+        return out
+
+    def resolve_wikilink(self, target: str, title_to_id: dict[str, int],
+                         path_to_id: dict[str, int]) -> "int | None":
+        """A wikilink target → doc_id: by title/alias first, then by path."""
+        t = (target or "").strip().replace("\\", "/").lower()
+        if not t:
+            return None
+        hit = title_to_id.get(t)
+        if hit is None:
+            hit = path_to_id.get(t[:-3] if t.endswith(".md") else t)
+        return hit
+
     def set_meta(self, key: str, value: str) -> None:
         c = self.conn()
         c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES(?,?)", (key, value))

@@ -189,13 +189,17 @@ def entity_cards(engine: "Engine", hits: list[ChunkHit], budget_chars: int,
             r[1] += cnt
     if not refs:
         return []
-    order = sorted(refs, key=lambda d: (-refs[d][0], -refs[d][1], refs[d][2]))
-    order = order[: max_cards * 3]
     store = engine.store
+    docs = {d.id: d for d in store.all_docs() if d.id in refs}
+    ranked = sorted(refs, key=lambda d: (-refs[d][0], -refs[d][1], refs[d][2]))
+    if getattr(engine.cfg, "entity_cards_mix_kinds", True):
+        order = interleave_kinds(ranked, {d: docs[d].path for d in ranked if d in docs})
+    else:
+        order = [d for d in ranked if d in docs]
+    order = order[: max_cards * 3]
     bodies = store.body_text(order)
     fms = store.docs_frontmatter(order)
     dates = store.doc_dates()
-    docs = {d.id: d for d in store.all_docs() if d.id in refs}
     cards: list[ChunkHit] = []
     used = 0
     for doc_id in order:
@@ -218,6 +222,37 @@ def entity_cards(engine: "Engine", hits: list[ChunkHit], budget_chars: int,
         if len(cards) >= max_cards:
             break
     return cards
+
+
+def interleave_kinds(ranked: list[int], paths: dict[int, str]) -> list[int]:
+    """Round-robin the ranked card candidates across their folders (a
+    folder is the vault's own "kind": people/, customers/, projects/ …),
+    keeping the rank order inside each. Without it the most-mentioned kind
+    takes every slot: in work chat every message names its author's ID, so
+    person cards filled all of them and the customer a bug report named
+    once (whose card holds the company the question asks for) never got
+    one. On by cfg.entity_cards_mix_kinds; measured in config.py."""
+    queues: dict[str, list[int]] = {}
+    for d in ranked:
+        p = paths.get(d)
+        if p is None:
+            continue
+        kind = p.rsplit("/", 1)[0] if "/" in p else ""
+        queues.setdefault(kind, []).append(d)
+    out: list[int] = []
+    lanes = list(queues.values())  # dict order = the best candidate's rank
+    i = 0
+    while lanes:
+        lane = lanes[i % len(lanes)]
+        out.append(lane.pop(0))
+        if not lane:
+            lanes.remove(lane)
+            if not lanes:
+                break
+            i %= len(lanes)
+        else:
+            i += 1
+    return out
 
 
 def _clip_block(s: str, n: int) -> str:

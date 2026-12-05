@@ -2,6 +2,24 @@
 
 All notable changes to Lemory. Dates are the merge date of the release.
 
+## Unreleased
+
+- **Entity cards on for cloud answers.** When a cloud model answers
+  (Claude, Gemini, OpenAI's API), a hit that names another note by its exact
+  title or ID (`CUST-0079`, a person note) now gets that note appended as a
+  labelled card (`entity_cards_cloud`, default on; `entity_cards` still
+  forces cards for every model). Card slots now rotate across note folders
+  (`entity_cards_mix_kinds`): in work chat every message names its author,
+  and person cards used to take every slot, so the customer a bug report
+  named once, whose card holds the company, never got one. Up to 24 cards
+  (`entity_cards_max`, was 8) inside the cards' own budget share. Measured on
+  HERB dev (Haiku answerer and grader, n=14, directional): .45 → .60,
+  company questions 0 → .70. Local models keep cards off.
+- **EngramaBench, Korean.** `benchmarks/suite2026/ds_engrama_ko.py` loads a
+  local Korean machine translation of EngramaBench (same ids and gold, split
+  mirrored on the English set's personas). The translation itself is not
+  distributed.
+
 ## 0.4.0 · 2026-12-05 · Claude answers, a Korean second brain, a rebuilt console, public memory suites
 
 **What a 0.3.0 user gets.** Answers can come from Claude (Haiku by default)

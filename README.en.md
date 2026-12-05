@@ -154,16 +154,21 @@ splits exist and are unspent. Small n: read them as direction (roughly
 | LongMemEval-S (English, 2024) | about 50 chat sessions per question | 60 | **0.90** |
 | LongMemEval, Korean translation, pooled | all 940 sessions in ONE vault (harder than the official setting) | 60 | **0.78 to 0.83** (ceiling with the gold sessions handed over: 0.85 to 0.88) |
 | EngramaBench (2026-04) | 5 personas × 20 conversations, first run | 60 | **0.85** |
+| EngramaBench, Korean | the same set translated by Haiku (local only, not distributed) | 60 | **0.70** |
 | BEAM 100K (2025-10) | long single-user chats, ten memory abilities | 16 | **0.64** |
-| HERB (2025-06) | work material: Slack, meetings, PRs, docs | 14 | **0.38 to 0.43** |
+| HERB (2025-06) | work material: Slack, meetings, PRs, docs | 14 | **0.60** (entity cards on; 0.45 off) |
 
 Retrieval only (no LLM, dev): Korean pooled LongMemEval note_all@10 0.783 ·
 English LongMemEval 0.950 · ko_rag mrr@10 0.928 · AutoRAG nDCG@10 0.953 ·
 Ko-StrategyQA nDCG@10 0.763 (vector-only edges it there at 0.767). Search
 p50 is about 75 to 105 ms on the 940-session vault.
 
-- **Work material (HERB) is the weak spot.** Company and person questions
-  mostly fail: they need an ID-to-name join across artifacts.
+- **Work material (HERB) is the weak spot.** Entity cards (on by default
+  for a cloud answer model) now get most customer-ID-to-company questions
+  right, but person questions still mostly fail: a product rename is stated
+  in a single message and Lemory does not follow it.
+- **Korean answers trail English (0.70 vs 0.85).** Retrieval @10 is level;
+  the gap is mostly on the answer side (hedged answers).
 - Temporal questions across topics are the weakest conversational family
   (0.67).
 - Published LongMemEval-S results from memory vendors are self-reported and
@@ -845,9 +850,10 @@ cloud model, 8 / 14,000 for a local one.
 - **The December 2026 numbers are model-graded, dev-split and small-n.**
   Haiku answered and Haiku graded, on the very questions the 0.4.0 defaults
   were tuned on (EngramaBench excepted); the held-out splits are unspent.
-- **Work material (HERB) is weak**: 0.38 to 0.43, with the answerable types
-  averaging 0.26 to 0.31. Company and person questions need IDs joined to
-  names across artifacts, and Lemory does not do that join well yet.
+- **Work material (HERB) is still weak**: entity cards lifted it from 0.45
+  to 0.60 (14 dev questions), but person questions still mostly fail.
+  Lemory does not follow a link stated in one message, such as a product
+  rename.
 - **Temporal questions across topics** are the weakest conversational
   family (0.67).
 - There is no public Korean long-term-memory QA benchmark, so there is no

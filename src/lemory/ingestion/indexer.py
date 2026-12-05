@@ -494,6 +494,7 @@ class Indexer:
         titles were added/removed); otherwise only the changed docs · safe
         because wikilinks are persisted per doc in the documents table."""
         title_to_id = self.store.title_map()
+        path_to_id = self.store.path_map()  # [[folder/note]] links
         all_wikilinks = self.store.doc_wikilinks()
         rebuild_ids = list(all_wikilinks.keys()) if full else changed_ids
 
@@ -501,7 +502,7 @@ class Indexer:
         for doc_id in rebuild_ids:
             merged: dict[tuple[int, str], float] = {}
             for target in all_wikilinks.get(doc_id, []):
-                tid = title_to_id.get(target.strip().lower())
+                tid = self.store.resolve_wikilink(target, title_to_id, path_to_id)
                 if tid and tid != doc_id:
                     merged[(tid, "wiki")] = 1.0
             for dst, w in self._find_mentions(doc_id, targets).items():

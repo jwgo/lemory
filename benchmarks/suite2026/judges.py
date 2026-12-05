@@ -150,7 +150,7 @@ def _fill(s: str, q: dict) -> str:
 
 # datasets graded exactly like an existing one (same templates)
 JUDGE_ALIAS = {"longmemeval_fresh": "longmemeval", "lme_ko_fresh": "lme_ko", "mtrag_un": "mtrag",
-               "aihub_71795": "ko_rag", "engrama": "mtrag"}
+               "aihub_71795": "ko_rag", "engrama": "mtrag", "engrama_ko": "mtrag"}
 
 
 def judge_prompt(dataset: str, q: dict, judge_dir: Path) -> dict:

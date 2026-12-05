@@ -74,9 +74,10 @@ def llm_hint(cfg) -> str:
     s1 = f"답변을 켜려면 {first}{others}를 환경 변수나 {env_file}에 넣고 서버를 다시 시작하세요."
     if hasattr(cfg, "openai_base_url"):
         if sys.platform == "win32":
-            s2 = "키 없이 쓰려면 Ollama나 LM Studio를 켜고 볼트의 lemory.toml에 openai_base_url을 적으세요."
+            s2 = ("키 없이 쓰려면 Ollama나 LM Studio를 켜고 설정의 '모델 › 답변 연결'에 주소를 "
+                  "넣으세요(lemory.toml의 openai_base_url). 재시작은 필요 없어요.")
         else:
-            s2 = ("키 없이 쓰려면 Ollama·LM Studio를 lemory.toml의 openai_base_url로 연결하거나 "
+            s2 = ("키 없이 쓰려면 Ollama·LM Studio를 설정의 '모델 › 답변 연결'에서 연결하거나 "
                   "pip install 'lemory[llama]'로 온디바이스 모델을 설치하세요.")
     else:
         s2 = "검색·기록·가져오기는 지금도 됩니다."
@@ -211,6 +212,7 @@ def _answer_settings(engine) -> dict:
     out = {"ask_k": int(getattr(cfg, "ask_k", 0) or 0),
            "ask_context_chars": int(getattr(cfg, "ask_context_chars", 0) or 0),
            "entity_cards": bool(getattr(cfg, "entity_cards", False)),
+           "entity_cards_cloud": bool(getattr(cfg, "entity_cards_cloud", False)),
            "deep_rounds": int(getattr(cfg, "deep_rounds", 3) or 0)}
     fn = getattr(engine, "ask_budget", None)
     if callable(fn):

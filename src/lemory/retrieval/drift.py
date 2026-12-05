@@ -31,6 +31,7 @@ def detect_drift(engine: "Engine", max_per_kind: int = 50) -> dict:
     vault = engine.cfg.resolved_vault()
     docs = list(store.all_docs())
     titles = {d.title.lower() for d in docs}
+    title_to_id, path_to_id = store.title_map(), store.path_map()
     links_by_doc = store.doc_wikilinks()
 
     broken_wikilinks: list[dict] = []
@@ -48,7 +49,8 @@ def detect_drift(engine: "Engine", max_per_kind: int = 50) -> dict:
             t = target.split("#")[0].split("|")[0].strip()
             if not t:
                 continue
-            if t.lower() not in titles and (t.replace("/", "-")).lower() not in titles:
+            if store.resolve_wikilink(t, title_to_id, path_to_id) is None \
+                    and (t.replace("/", "-")).lower() not in titles:
                 broken_wikilinks.append({"note": d.path, "target": target})
         # md-file links live in the body and the duplicate flag in the
         # frontmatter (stripped from chunks), so this one class of check still

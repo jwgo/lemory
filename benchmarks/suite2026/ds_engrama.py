@@ -36,10 +36,16 @@ ABSTAIN_ANSWER = "The question rests on a premise that is not in the user's hist
 
 
 def prepare(root: Path) -> None:
-    src = root / SRC
+    build(root, NAME, SRC, ABSTAIN_ANSWER,
+          "julianacunadc/engramabench datasets/full_v1 (MIT)")
+
+
+def build(root: Path, name: str, src_rel: str, abstain_answer: str, source: str) -> None:
+    """Shared by `engrama` and its Korean translation `engrama_ko` (same schema)."""
+    src = root / src_rel
     convs = json.loads((src / "conversations.json").read_text(encoding="utf-8"))
     queries = json.loads((src / "queries.json").read_text(encoding="utf-8"))
-    pd = prepared_dir(root, NAME)
+    pd = prepared_dir(root, name)
     shutil.rmtree(pd / "vaults", ignore_errors=True)
 
     by_persona: dict[str, list[dict]] = defaultdict(list)
@@ -84,14 +90,14 @@ def prepare(root: Path) -> None:
             "query": q["question"], "question_date": asked_on[persona],
             "gold_notes": gold_notes, "gold_units": sorted(set(ev)),
             # for a fabricated-premise question the grader sees the dataset's note on the trap
-            "answer": (q.get("notes") or ABSTAIN_ANSWER) if abstain else str(expected),
+            "answer": (q.get("notes") or abstain_answer) if abstain else str(expected),
             "abstain": abstain, "answer_type": q.get("answer_type"),
             "spaces": q.get("required_spaces") or [],
             "retrieval": not abstain and bool(gold_notes), "answer_stage": True,
         })
     retr = [q for q in questions if q["retrieval"]]
     key = lambda q: q["type"]  # noqa: E731
-    save_prepared(root, NAME, questions, units_by_vault,
+    save_prepared(root, name, questions, units_by_vault,
                   meta={"vault_layout": "one vault per persona; one note per conversation at "
                         "<space>/Session NN.md (NN = order by date), frontmatter date = the "
                         "conversation's timestamp; turns '**User|Assistant**: ^lm-<message id> text'",
@@ -100,7 +106,7 @@ def prepare(root: Path) -> None:
                         "question_date": "day after the persona's last conversation",
                         "answer_stage": "all 150 (no sub-sample: the set is small)",
                         "missing_gold_units": missing},
-                  manifest={"source": "julianacunadc/engramabench datasets/full_v1 (MIT)",
+                  manifest={"source": source,
                             "retrieval_ids": sorted(q["id"] for q in retr),
                             "answer_ids": sorted(q["id"] for q in questions),
                             "strata": strata_counts(retr, key),

@@ -536,6 +536,38 @@ class Engine:
         except RuntimeError:
             return None
 
+    def reload_answer_model(self) -> dict[str, Any]:
+        """Apply changed answer settings (llm_provider, openai_base_url,
+        openai_llm_model, anthropic_llm_model) now, without a restart: only
+        the answer half of the client is rebuilt, so the loaded embedder
+        stays. Returns llm_status()."""
+        from .providers import create_generator
+
+        c = self._llm
+        if c is not None:
+            lp = self.cfg.resolved_llm_provider()
+            gen = create_generator(self.cfg) if lp in ("anthropic", "gemini", "openai") else None
+            if hasattr(c, "_generator") and gen is not None:
+                old, c._generator = c._generator, gen
+                c.llm_model = gen.llm_model
+                if hasattr(c, "_answers"):
+                    c._answers = True
+                if old is not None:
+                    try:
+                        old.close()
+                    except Exception:
+                        pass
+            else:
+                self._llm = None  # rebuilt lazily from the new settings
+        return self.llm_status()
+
+    def probe_answer_server(self, base_url: str) -> dict[str, Any]:
+        """Reachability + chat models of an OpenAI-compatible local server
+        (Ollama / LM Studio). Lists models only; never generates."""
+        from .providers.openai import probe_server
+
+        return probe_server(base_url)
+
     def llm_status(self) -> dict[str, Any]:
         """Who answers, for status surfaces (/api/system features.llm, CLI
         doctor, console): {"available", "provider", "model", "detail"}.
@@ -884,6 +916,14 @@ class Engine:
         from .ingestion.chat_import import log_assistant_session
 
         return log_assistant_session(self, messages, answer, **kw)
+
+    def log_ask(self, session: str, question: str, answer: str,
+                sources: "list[dict] | None" = None) -> "str | None":
+        """Append an answered 묻기 exchange to its thread's session note
+        (cfg.assistant_log_sessions). Returns the note path or None."""
+        from .ingestion.chat_import import log_ask_turn
+
+        return log_ask_turn(self, session, question, answer, sources)
 
     def import_chats(self, file, folder: str = "chats", limit: "int | None" = None) -> list[str]:
         from .ingestion.chat_import import import_conversations

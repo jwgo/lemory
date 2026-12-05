@@ -88,6 +88,7 @@ TUNABLE_FIELDS: dict[str, type] = {
     "llm_provider": str,         # auto | anthropic | gemini | openai | local | none
     "anthropic_llm_model": str,
     "openai_base_url": str,      # Ollama / LM Studio / any OpenAI-compatible server
+    "openai_llm_model": str,     # that server's model ('' or the default = its first)
     "local_embed_model": str,    # changing it needs a full re-index
     "reranker": bool,
     "reranker_backend": str,     # auto | llamacpp | onnx
@@ -96,8 +97,12 @@ TUNABLE_FIELDS: dict[str, type] = {
     "ask_k": int,
     "ask_context_chars": int,
     "entity_cards": bool,
+    "entity_cards_cloud": bool,
     "deep_rounds": int,
 }
+
+# settings that change who answers: PATCHing one rebuilds the answer client
+_ANSWER_FIELDS = {"llm_provider", "anthropic_llm_model", "openai_base_url", "openai_llm_model"}
 
 # state-changing methods the CSRF guard inspects
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -1235,7 +1240,9 @@ def build_app(engine: Engine, watch: bool = True,
                         raise HTTPException(
                             400, "openai_base_url: http(s):// 로 시작하는 서버 주소여야 합니다 "
                                  "(예: http://127.0.0.1:11434/v1)")
-            if key in ("anthropic_llm_model", "local_embed_model"):
+            if key == "openai_llm_model":
+                coerced = coerced.strip() or "gpt-6-luna"  # '' = the server's first model
+            if key in ("anthropic_llm_model", "local_embed_model", "openai_llm_model"):
                 coerced = coerced.strip()
                 if not coerced or len(coerced) > 200 or any(c.isspace() for c in coerced):
                     raise HTTPException(400, f"{key}: 모델 이름이 올바르지 않습니다")
@@ -1263,7 +1270,21 @@ def build_app(engine: Engine, watch: bool = True,
             changed[key] = coerced
         if changed:
             _persist_config(engine, changed)
-        return {"changed": changed}
+        out: dict[str, Any] = {"changed": changed}
+        if changed.keys() & _ANSWER_FIELDS:
+            # answer settings apply now (the embedder stays loaded)
+            try:
+                out["llm"] = engine.reload_answer_model()
+            except Exception as e:
+                log.warning("answer model reload failed", exc_info=True)
+                out["llm"] = {"available": False, "detail": str(e)[:200]}
+        return out
+
+    @app.post("/api/answer/probe")
+    def answer_probe(body: dict[str, Any]):
+        """Is an Ollama / LM Studio server reachable, and which chat models
+        does it have? Lists models only; nothing is generated or saved."""
+        return engine.probe_answer_server(str(body.get("base_url") or ""))
 
     # OpenAI-compatible memory proxy: /v1/chat/completions + /v1/models ·
     # any client that can change a baseURL gets read+write memory

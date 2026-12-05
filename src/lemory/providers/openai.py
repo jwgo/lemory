@@ -56,6 +56,37 @@ def _parse_retry_after(value: str | None) -> float | None:
         return None
 
 
+def probe_server(base_url: str, timeout: float = 4.0, transport: Any = None) -> dict[str, Any]:
+    """Is an OpenAI-compatible answer server (Ollama, LM Studio,
+    llama-server) reachable at `base_url`, and which chat models does it
+    serve? Lists models only (GET /models): never generates, so a probe
+    costs nothing. {"ok", "models", "error"}; never raises."""
+    base = (base_url or "").strip().rstrip("/")
+    if not base.startswith(("http://", "https://")):
+        return {"ok": False, "models": [], "error": "http(s):// 로 시작하는 주소를 넣어 주세요"}
+    kw: dict[str, Any] = {"timeout": timeout}
+    if transport is not None:
+        kw["transport"] = transport
+    try:
+        with httpx.Client(**kw) as http:
+            r = http.get(f"{base}/models")
+    except httpx.HTTPError as e:
+        return {"ok": False, "models": [],
+                "error": f"연결하지 못했어요 · 서버가 켜져 있는지 확인하세요 ({type(e).__name__})"}
+    if r.status_code != 200:
+        return {"ok": False, "models": [], "error": f"서버가 {r.status_code} 로 답했어요 · 주소 끝이 /v1 인지 확인하세요"}
+    try:
+        data = r.json().get("data") or []
+        ids = [str(m.get("id")) for m in data if isinstance(m, dict) and m.get("id")]
+    except (ValueError, AttributeError):
+        return {"ok": False, "models": [], "error": "OpenAI 호환 서버의 응답이 아니에요"}
+    chat = [i for i in ids if "embed" not in i.lower()][:50]
+    if not chat:
+        return {"ok": False, "models": [],
+                "error": "서버는 켜져 있지만 받아 둔 대화 모델이 없어요 (예: ollama pull qwen3:4b)"}
+    return {"ok": True, "models": chat, "error": None}
+
+
 class _BadParam(RuntimeError):
     def __init__(self, param: str, body: str):
         super().__init__(f"OpenAI error 400: {body}")

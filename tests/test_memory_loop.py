@@ -50,6 +50,52 @@ def test_log_folder_never_escapes_vault(engine):
     assert rel.startswith("chats/")  # clamped back inside the vault
 
 
+def test_ask_turns_append_to_one_thread_note_with_linked_citations(engine):
+    """The 묻기 screen logged nothing; its history is a clipped window, so
+    turns are appended (never rewritten from that window)."""
+    from lemory.ingestion.chat_import import log_ask_turn
+
+    engine.index()
+    src = [{"n": 1, "path": "folder/결제 서버.md", "title": "결제 서버"}]
+    rel = log_ask_turn(engine, "t-abc", "결제 서버 누가 고쳤지?", "김민수입니다 [1].", src)
+    assert rel and rel.startswith("chats/") and rel.endswith("묻기 t-abc.md")
+    rel2 = log_ask_turn(engine, "t-abc", "언제?", "지난주입니다 [2].", src)
+    assert rel2 == rel
+    body = (engine.cfg.resolved_vault() / rel).read_text(encoding="utf-8")
+    assert "[[folder/결제 서버|결제 서버]]" in body       # citation → wikilink
+    assert "지난주입니다 [2]" in body                      # unknown source left as is
+    assert body.index("결제 서버 누가") < body.index("**나**: 언제?")
+    assert log_ask_turn(engine, "", "q", "a") is None       # no session: nothing
+    engine.cfg.assistant_log_sessions = False
+    assert log_ask_turn(engine, "t-off", "q", "a") is None
+
+
+def test_a_logged_ask_thread_is_searchable_but_never_cited(engine):
+    from lemory.ingestion.chat_import import is_ask_log, log_ask_turn
+    from lemory.retrieval.answer import compose
+
+    engine.index()
+    rel = log_ask_turn(engine, "echo1", "통영 보리밭 축제 언제야?", "4월입니다.", [])
+    assert is_ask_log(engine.cfg, rel) and not is_ask_log(engine.cfg, "chats/2026 어시스턴트 x.md")
+    hits = engine.search("통영 보리밭 축제", k=5)
+    assert any(h.path == rel for h in hits)                    # findable
+    out, prompt = compose(engine, "통영 보리밭 축제 언제야?", hits)
+    assert rel not in [h.path for h in out] and "4월입니다" not in prompt
+    engine.cfg.ask_skip_ask_logs = False
+    out, _ = compose(engine, "통영 보리밭 축제 언제야?", hits)
+    assert rel in [h.path for h in out]
+
+
+def test_ask_stream_logs_only_when_the_console_sends_a_session(client, engine):
+    engine.index()
+    r = client.post("/api/ask/stream", json={"question": "테스트 질문"})
+    assert r.status_code == 200 and '"logged"' not in r.text
+    r = client.post("/api/ask/stream", json={"question": "테스트 질문", "session": "th1"})
+    assert r.status_code == 200 and '"no_llm": true' not in r.text
+    assert "th1.md" in r.text
+    assert list((engine.cfg.resolved_vault() / "chats").glob("*묻기 th1.md"))
+
+
 def test_assistant_chat_endpoint_logs_session(client, engine, monkeypatch):
     engine.index()
     monkeypatch.setattr(gemma, "chat_stream",

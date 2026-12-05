@@ -120,6 +120,18 @@ export interface IndexReport {
 }
 
 export type Tunables = Record<string, string | number | boolean>;
+/** Who answers ask(): returned by PATCH /api/config when an answer setting changed. */
+export interface LlmStatus {
+  available: boolean;
+  provider?: string;
+  model?: string | null;
+  detail?: string | null;
+}
+export interface AnswerProbe {
+  ok: boolean;
+  models: string[];
+  error: string | null;
+}
 export interface ConfigResponse {
   tunable: Tunables;
   readonly: Record<string, string | number | boolean | null>;
@@ -311,6 +323,8 @@ export interface SystemInfo {
   vault_name: string;
   provider: string;
   llm_model: string | null;
+  /** anthropic | gemini | openai | local | none (newer servers). */
+  llm_provider?: string | null;
   embed_model: string;
   embed_dim: number;
   features: {llm: boolean; kiwi: boolean; reranker: boolean; stt: boolean; tts: boolean; hwp: boolean; mcp_http: boolean};

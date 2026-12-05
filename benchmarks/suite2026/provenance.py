@@ -33,6 +33,9 @@ SOURCES: dict[str, tuple[str, str, str, list[str]]] = {
                      ["data/train.jsonl"]),
     "engrama": ("https://github.com/julianacunadc/engramabench", "MIT", "engrama",
                 ["datasets/full_v1/conversations.json", "datasets/full_v1/queries.json"]),
+    # local Korean machine translation of engrama (Haiku); not distributed
+    "engrama_ko": ("https://github.com/julianacunadc/engramabench", "MIT (source); local translation",
+                   "engrama_ko", ["datasets/full_v1/conversations.json", "datasets/full_v1/queries.json"]),
     "longmemeval_fresh": ("https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned", "MIT", "longmemeval",
                           ["longmemeval_s_cleaned.json"]),
 }

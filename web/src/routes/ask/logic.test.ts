@@ -39,6 +39,7 @@ import {
   titleFromQuestion,
   withRo,
   type Turn,
+  visibleSources,
 } from './logic';
 
 const sig = {vector: true, bm25: false, graph: false, temporal: false, rerank: false};
@@ -306,5 +307,14 @@ describe('suggestQuestions', () => {
   });
   it('is empty for an empty vault', () => {
     expect(suggestQuestions([], [])).toEqual([]);
+  });
+});
+
+describe('visibleSources', () => {
+  const row = (n: number, path: string, snippet: string) => ({n, path, snippet});
+  it('folds a same-note row with the same excerpt, keeps numbers and cited rows', () => {
+    const src = [row(1, 'a.md', '원인: 풀 고갈'), row(2, 'b.md', 'x'), row(3, 'a.md', '원인: 풀 고갈'), row(4, 'a.md', '다른 부분')];
+    expect(visibleSources(src).map((s) => s.n)).toEqual([1, 2, 4]);
+    expect(visibleSources(src, [3]).map((s) => s.n)).toEqual([1, 2, 3, 4]);
   });
 });

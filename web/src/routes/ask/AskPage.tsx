@@ -252,7 +252,9 @@ export default function AskPage() {
         }),
       );
       try {
-        await api.askStream({question, k: prefs.k, scope: useScope, history: opts.fresh ? [] : buildHistory(before)}, (f) => patchTurn(turn.id, (t) => reduceFrame(t, f)), ac.signal);
+        // the thread's first turn names its session note in chats/ (server-side, assistant_log_sessions)
+        const session = (before[0] ?? turn).id;
+        await api.askStream({question, k: prefs.k, scope: useScope, history: opts.fresh ? [] : buildHistory(before), session},(f) => patchTurn(turn.id, (t) => reduceFrame(t, f)), ac.signal);
         patchTurn(turn.id, finishTurn);
       } catch (e) {
         if ((e as Error)?.name === 'AbortError' || ac.signal.aborted) patchTurn(turn.id, stopTurn);
