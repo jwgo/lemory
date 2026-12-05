@@ -2,7 +2,295 @@
 
 All notable changes to Lemory. Dates are the merge date of the release.
 
-## Unreleased · repositioned: the context database for AI agents, on real files
+## 0.4.0 · 2026-12-05 · Claude answers, a Korean second brain, a rebuilt console, public memory suites
+
+**What a 0.3.0 user gets.** Answers can come from Claude (Haiku by default)
+or any OpenAI-compatible local server, picked separately from the embedder.
+The vault gains the second-brain verbs a person uses daily (`today`,
+`capture`, `review`, `import`) plus exact-match `grep`/`read` for agents.
+KakaoTalk exports, 한글 HWP/HWPX documents and web pages come in as plain
+notes. The console was rebuilt from scratch on Meta's Astryx design system.
+Retrieval defaults were re-tuned on a new evaluation suite of public memory
+and Korean retrieval sets, and the December numbers are published with their
+limits (BENCHMARKS §15). Indexing still makes zero LLM calls.
+
+### Upgrading from 0.3.0
+
+- **The first index after upgrading makes one full pass.** The indexed text
+  rendering changed (identifiers keep `_`, Unicode inline tags, `**굵게**을`
+  with a particle attached is stripped like any bold), so every note is
+  re-parsed once. Chunk text that comes out identical reuses its cached
+  embedding; only chunks whose rendered text changed, and human–AI chat notes
+  (now chunked by turn, below), are embedded again. Notes are never touched.
+- **Full-text row upgrade.** Indexes that already have the current rendering
+  but older full-text rows get those rows rewritten once from the stored
+  chunks (Latin words glued to Hangul, below): no file is read and nothing is
+  re-embedded. Measured on a 940-note vault: 7.2 s, second pass 1.0 s.
+- The index DB now carries a schema version (`PRAGMA user_version`) with
+  ordered migrations; `lemory up`/`serve` say so when they upgrade an old
+  index, and when a corrupt DB was moved aside (`lemory.db.corrupt`) and
+  rebuilt.
+- **Python 3.10 is no longer supported** (3.11+).
+- The console's 묻기 screen does not write conversations into `chats/` as
+  the 0.3.0 assistant view did; type `/기억 …` there to keep something. The
+  `POST /api/assistant/chat` endpoint and the memory proxy still log sessions.
+- `lemory ask --deep` means something different now (below).
+- Changed defaults: `rrf_k` 60 → 10, `w_temporal` 0.35 → 0.7,
+  `chat_turn_chunking`, `temporal_open_end` and `standing_max = 2` on; the
+  default Gemini answer model is `gemini-3.6-flash` (fallback
+  `gemini-3.5-flash-lite`) and the default OpenAI one `gpt-6-luna`.
+
+### Answers & models
+
+- **Claude as the answer model** (`providers/claude.py`, official `anthropic`
+  SDK, streaming). New `llm_provider = auto | anthropic | gemini | openai |
+  local | none` chooses who answers independently of who embeds. In `auto`,
+  an Anthropic key (`ANTHROPIC_API_KEY`, `LEMORY_ANTHROPIC_API_KEY` or
+  `~/.lemory/env`) makes Claude answer unless `provider` is pinned to
+  gemini/openai; embeddings stay where they were (local unless a Gemini or
+  OpenAI key selects that provider, as in 0.3.0). `anthropic_llm_model` defaults to
+  `claude-haiku-5-5`. `none` = search-only.
+- **Any OpenAI-compatible server for answers** (`openai_base_url`: Ollama,
+  LM Studio, llama-server). This is the no-compiler local route, including
+  Windows, where llama-cpp-python ships no wheels.
+- **Provider-aware evidence budget**: `ask_k` / `ask_context_chars` 0 = auto,
+  i.e. 20 chunks / 40,000 chars for a cloud answer model, 8 / 14,000 for a
+  local one, and 8 / 14,000 everywhere for questions that ask for exact
+  wording. `lemory ask --k` defaults to this.
+- **Standing instructions**: preferences and instructions the user stated in
+  a human–AI chat ("앞으로는 존댓말로", "I prefer …") are detected at index
+  time; `ask()` leads its context with at most `standing_max` (2) of them
+  whose similarity to the question is at least `standing_min_sim` (0.6).
+- The answer instruction now asks the model to tailor advice to what the
+  notes say about the user's own situation and preferences.
+- **`ask --deep` rewritten** (`retrieval/deep.py`): the answer model may ask
+  for up to `deep_rounds` (3) rounds of `search` / `grep` / `read` / `links`
+  from a closed JSON protocol before answering, capped at `deep_max_chars`
+  (16,000). It replaces 0.3.0's sub-question decomposition. Off unless
+  requested; its answer quality has not been measured yet.
+- **Entity cards** (`entity_cards`, off): a hit that names another note by
+  its exact title or alias (an ID, a person) gets a short card of that note
+  appended. Off because on the dev sets it only moved a few lookup questions.
+- **Follow-ups** carry the subject of earlier turns and of the titles the
+  previous answer cited, without an LLM; `followup_rewrite` (off) spends one
+  call on a rewrite instead.
+- `--as-of YYYY-MM-DD` for `search`/`ask` (and `as_of` on MCP) reads
+  relative dates ("지난주", "yesterday") against that day; `--json` on both.
+- Optional ONNX cross-encoder reranker (`reranker_backend = "onnx"`,
+  bge-reranker-v2-m3 int8 via fastembed, `pip install "lemory[reranker]"`).
+  Still off: on the dev sets it was mixed (more gold notes, fewer evidence
+  turns) at roughly 80x the CPU search latency.
+- `local_embed_model = "nlpai-lab/KURE-v1"` is available as a 1024-d int8
+  ONNX option (about 721 MB); the default stays
+  `dragonkue/multilingual-e5-small-ko-v2`. Switching re-embeds cleanly.
+
+### Retrieval
+
+- **Chat turn chunking**: human–AI chat notes (imports, assistant and proxy
+  logs) are chunked by turn, so a long assistant reply never shares a chunk
+  with the short user turn it answers; human–human chats (KakaoTalk) keep the
+  burst chunking. Related knobs: `turn_role_prior` 0.15 (lift for the
+  user's side unless the question is about what the assistant said),
+  `chat_cap_scale` 40 (long session logs may contribute more hits).
+- **Breadth questions** (count / order / compare / summarize) keep the
+  result list note-diverse (`aggregate_note_cap`, `aggregate_search_heads`
+  0.7, `aggregate_ask_heads` 0.5). Deterministic multi-query
+  (`multi_query`) exists but is off: it did not win on these sets.
+- **Temporal**: `w_temporal` 0.35 → 0.7; an explicit window now covers notes
+  dated from its start up to the reference time (`temporal_open_end`);
+  `temporal_leg_rank` chooses the window list's order (default `recency`);
+  `asof_cutoff` (off) hides notes dated after the reference day.
+- Fusion: `rrf_k` 60 → 10; the typo-repaired query joins the original BM25
+  ballot instead of voting twice; lexical weight scales with query length
+  (`lexical_len_ref`).
+- **`lemory grep` / `lemory read`** (and `grep_notes`, `/api/grep`,
+  `/api/read`): exact-match search over the raw text of indexed notes with
+  1-based line numbers, and line-range reads that use the same numbering.
+  Regex is opt-in and limited to a safe subset. Notes excluded from the
+  index (`lemory: false`, excluded folders) stay invisible.
+- Every default above was picked on the suite2026 dev split and re-checked
+  by switching it off (BENCHMARKS §15).
+- Local embedding batches of 32 instead of 256: identical vectors, far lower
+  peak memory on long chunks (about 2.5 GB instead of 10.8 GB in the case
+  measured).
+
+### Korean handling
+
+- **Encodings**: notes saved as CP949 ("ANSI" Notepad), UTF-16 or UTF-8
+  with BOM are decoded correctly (`textio.py`) instead of indexing as
+  replacement characters.
+- **NFC everywhere**: titles from macOS (NFD) filenames are normalized, and
+  an index holding NFD text is normalized once.
+- **Latin words glued to Hangul** (`Tom이었어`, `API를`) are also indexed
+  and queried bare, and typo repair no longer "fixes" them.
+- Inflected words (`도입했을`, `침대의`) are no longer treated as typos
+  (`typo_stem_guard`).
+- **Title matching for the console** (`retrieval/hangul.py`): chosung only
+  (`ㅎㅇㄹ`), mixed, a half-typed last syllable, spacing and jamo-level typos
+  all find the note.
+- Optional Kiwi morpheme leg (`pip install "lemory[ko]"`, `morph_leg`),
+  additive to the bigram index, seeded with the vault's own titles, aliases
+  and tags. Off by default: it did not win on these sets.
+
+### Ingestion
+
+- **KakaoTalk exports** → one note per room per day (`lemory import kakao`,
+  console 받은함, `POST /api/import/kakao`): Android / iOS / PC `.txt` and PC
+  `.csv`, 오전/오후 edge cases, system lines dropped, media kept as markers,
+  UTF-8 / BOM / UTF-16 / CP949. Re-importing is idempotent; a day you edited
+  is left alone. `--room`, `--me`, `--dry-run`.
+- **한글 documents** → Markdown inbox notes (`lemory import file`,
+  `POST /api/import/file`): `.hwpx` with the standard library (headings from
+  paragraph styles, tables in order), legacy `.hwp` 5.0 with
+  `pip install "lemory[hwp]"`. The original is kept next to the inbox;
+  encrypted or distribution documents are refused with a message; zip-bomb
+  and entity-expansion guards. `.txt` / `.md` work too.
+- **Web clipping** (`lemory capture --url`, MCP `capture`, console): the
+  readable part of a page becomes Markdown (standard library only, Naver blog
+  posts handled). http(s) only, size and time caps, and URLs that resolve to
+  private or loopback addresses are refused unless
+  `capture_allow_private_urls`. A failed fetch still keeps the link.
+
+### Second-brain features (`brain/`)
+
+- **`lemory today`** (MCP `today`, console 오늘, `GET /api/today`): the daily
+  note (`daily_folder` 일지, `daily_format`) plus a zero-LLM briefing: open
+  loops (unchecked tasks from the last 30 days, open errors, open cases' next
+  steps), on this day, notes worth resurfacing, recent AI writes. `--open`
+  creates the daily note.
+- **`lemory capture`** (MCP `capture`, console ⌘J): drop text or a URL into
+  the inbox (`inbox_folder` 받은함) with zero-LLM filing suggestions
+  (folder, tags, links, possible duplicates); file or discard it later.
+- **`lemory review`** (console 복습): pending AI writes, conflicts, broken
+  links and spaced recall cards (SM-2-lite; anchored notes and
+  fact/decision/procedure/preference/belief fragments are enrolled
+  automatically, any note with `--track`). `--go` grades card by card.
+- Memory inspector, backlinks with sentence context and unlinked mentions,
+  graph JSON and the agent's-eye note view (abstract / overview / full with
+  token estimates) for the console (`/api/memories`, `/api/mentions`,
+  `/api/graph`, `/api/note_view`).
+
+### Console
+
+- **Rebuilt** as a React app on Meta's Astryx design system
+  (`@astryxdesign/*`, MIT) with a CodeMirror editor. The built bundle ships
+  inside the wheel (`interfaces/console/dist`); its sources live in `web/`
+  and are not packaged. The 0.3.0 single-file console is only served when
+  the bundle is missing.
+- Screens: 오늘 · 받은함 · 노트 · 묻기 · 복습 · 기억 · 그래프 · 설정.
+  ⌘K palette, ⌘J quick capture, `G` + letter go-to chords, Alt 1…8, `?`
+  for the sheet; shortcuts keep working with the Korean IME on. Old
+  bookmarks (`#/overview`, `#/knowledge`, `#/search`, `#/assistant`,
+  `#/health`) redirect.
+- First run: an onboarding flow with live index progress; the server
+  answers at once while the first index runs in the background.
+- 묻기 streams answers with sources, `/검색` and `/기억` commands, voice
+  input and read-aloud when `lemory[assistant]` is installed.
+- 기억 › 활동 is the AI read/write timeline with per-client counts and undo
+  for AI writes. 설정: 볼트 · 모델 · 검색 · 연결된 AI · 화면 (theme,
+  density) · 정보.
+
+### MCP & HTTP
+
+- MCP tools 20 → 23: **`grep_notes`**, **`capture`**, **`today`**.
+  `search_notes` gains `response_format` (concise excerpts by default),
+  dates and `as_of`; `ask_notes` gains `deep` and `as_of` and returns a hint
+  instead of failing when no answer model is set; `read_note` echoes
+  `first_line` and refuses private notes. Tools sync incrementally and never
+  wait on an embedding model that is still loading.
+- **MCP over Streamable HTTP at `/mcp`** on `lemory serve` (needs the `mcp`
+  extra), behind the same host guard and token auth as the rest of the
+  server. `lemory mcp` (stdio) is unchanged.
+- New routes: `/api/search`, `/api/grep`, `/api/read`, `/api/suggest`,
+  `POST /api/ask/stream`, `/api/system`, `/api/today`, `/api/capture`,
+  `/api/inbox*`, `/api/import/*`, `/api/review*`, `/api/memories`,
+  `/api/graph`, `/api/mentions`, `/api/note_view`, `/api/index/progress`.
+  `POST /ask` takes `deep`, and `k` is optional.
+- **CSRF guard**: a POST/PUT/PATCH/DELETE carrying a foreign `Origin` gets
+  403 (`allowed_origins` to extend); requests without an Origin (CLI, MCP,
+  scripts) pass. **Streaming body caps** (8 MB API, 50 MB imports, 25 MB
+  speech). Console static files are served through a hardened path check.
+- The settings API accepts `llm_provider`, `anthropic_llm_model`,
+  `openai_base_url`, `local_embed_model`, `reranker`, `reranker_backend`,
+  `ask_k`, `ask_context_chars`, `entity_cards`, `deep_rounds`,
+  `daily_folder`, `daily_format`, `inbox_folder`. API keys are never
+  accepted over HTTP.
+
+### First-run robustness
+
+- `lemory up` handles a missing folder (asks, or `--create`), a file instead
+  of a folder, a read-only folder, a port already taken (by Lemory for the
+  same vault: prints the URL and exits 0; otherwise suggests a free
+  `--port`), and never rewrites an existing `lemory.toml`. The on-device
+  answer prompt now defaults to No. Serving, the first index runs in the
+  background.
+- An embedding model that is still downloading, or cannot load (offline,
+  proxy, disk), never blocks: notes index lexically first and vectors are
+  back-filled once it loads (`embed_load_wait`, `embed_query_wait`,
+  `embed_retry_seconds`).
+- Fixed in the clean-install rehearsal: `lemory --help` crashing on a piped
+  cp949 console; `ask` crashing on notes with bracket markup like `[/INST]`
+  and swallowing `[llama]` in the install hint (Windows paths with `[...]`
+  folders printed wrong for the same reason); `doctor` silently creating a
+  missing vault folder; `doctor`/`restore` crashing on a malformed
+  `lemory.toml`; tracebacks when the index DB is locked by another process
+  or read-only (now a Korean "what happened, what next" message;
+  `LEMORY_DEBUG=1` shows the traceback).
+- `lemory up` recognizes an Anthropic key: with only `ANTHROPIC_API_KEY` set it
+  used to announce a keyless start and offer the on-device model; it now
+  reports Claude answers with local search. `--key` stores a key starting
+  with `sk-ant-` as the Anthropic key (anything else is still the Gemini key).
+- **Live sync fix**: the file watcher is armed before the catch-up index, so
+  a note saved in that window is no longer missed.
+- `lemory daemon start` recognizes a daemon that is already running and
+  adopts the child process a Windows venv launcher spawns; `restore` uses
+  tarfile's `data` filter where Python provides it.
+- Verified in the rehearsal (clean venv, offline wheel install, empty home,
+  no keys): empty vault, Korean vault and file names, cp949 / BOM / empty /
+  5 MB notes (40,006 chunks indexed in 213 s), missing embedding model
+  offline (keyword search), an interrupted index resuming, the console
+  serving. Not exercised: `lemory mcp` over stdio, daemon start/stop, the
+  `pdf` / `llama` / `assistant` extras.
+
+### Packaging
+
+- `requires-python >= 3.11` (classifiers 3.11 to 3.13; `tomli` dropped).
+- New base dependency `anthropic>=2.17,<3`.
+- New extras: `hwp` (olefile), `ko` (kiwipiepy), `reranker` (fastembed>=0.5);
+  `mcp` now requires `mcp>=1.30,<2`.
+- The console bundle ships in the wheel and the sdist.
+- Entry point `lemory = "lemory.interfaces.cli:main"` (fixes the output
+  encoding before any parsing; `python -m lemory` uses it too).
+- Dockerfile: `python:3.13-slim`, runs as an unprivileged user (uid 10001),
+  installs the `mcp` extra; pass `ANTHROPIC_API_KEY` (or `GEMINI_API_KEY`)
+  for answers.
+- CI: Linux on 3.11 / 3.12 / 3.13 plus a Windows 3.13 leg, `PYTHONUTF8=1`,
+  with the `mcp` extra. At release the suite was run on Windows only (864
+  passed, 3 skipped, both with and without `-X utf8`); the Linux legs had not
+  run on this tree yet.
+
+### Evaluation suite (`benchmarks/suite2026`)
+
+- One harness for public memory and Korean retrieval sets: LongMemEval-S,
+  a pooled Korean translation of LongMemEval, EngramaBench, BEAM, HERB,
+  LoCoMo, MEME, MemoryAgentBench, MTRAG, Surromind rag-qa-benchmark-ko,
+  AutoRAG, Ko-StrategyQA. `download.py` → `prepare.py` → `splits.py` →
+  `run.py` → `score.py`, plus `answers.py` for the answer stage.
+- Datasets are fetched by the user and never redistributed: the repo holds
+  only loaders and id manifests with source, revision and hashes (several
+  sets are non-commercial, e.g. HERB and LoCoMo are CC BY-NC 4.0).
+- Every set has a dev / held-out split by conversation or source document;
+  the defaults were tuned on dev only and the held-out halves are unspent.
+- Results (Haiku answerer + Haiku grader, dev split, small n) are in
+  BENCHMARKS §15, with what is weak.
+
+### Earlier work in this release
+
+Merged between 0.3.0 and the December work above and listed as "Unreleased"
+until now. Figures in these entries describe the engine at the time; where
+a default changed since, the sections above state the current value.
+
+#### repositioned: the context database for AI agents, on real files
 
 The market converged on the category ByteDance's OpenViking named: "context
 database" (filesystem paradigm, tiered L0/L1/L2 loading, memory+skills
@@ -35,7 +323,7 @@ claim: **the filesystem is real.** Full analysis in docs/COMPETITIVE.md.
 - MCP tool count 19 → 20; tests for tiered views, context tree, HTTP
   surfaces, and NFC roundtrips.
 
-## Unreleased · hard-benchmark proof: full LongMemEval re-run on HEAD
+#### hard-benchmark proof: full LongMemEval re-run on HEAD
 
 The rework above re-proven on the hardest full-set benchmark we run:
 LongMemEval_S cleaned, **all 470 evidence-bearing questions**, zero API
@@ -53,7 +341,7 @@ per-worker ONNX thread caps, and a gate preventing partial runs from
 overwriting canonical results. Hindsight same-harness head-to-head now also
 lives in BENCHMARKS (§0 row + §4j).
 
-## Unreleased · measured head-to-head: Lemory vs Hindsight, same harness
+#### measured head-to-head: Lemory vs Hindsight, same harness
 
 Proof over prose. Hindsight 0.9.0 (pip) on the shared Korean harness:
 KorQuAD 113 real paragraphs · 120 human questions · recall@1 · end-to-end
@@ -80,7 +368,7 @@ benchmarks/work/results_hindsight_korean.json. Scope honestly labeled:
 this measures the retrieval axis; their LLM-extraction/LongMemEval axis
 still awaits the same-harness adapter (roadmap).
 
-## Unreleased · Hindsight source-level pass: temporal leg · trail cap · merge rules
+#### Hindsight source-level pass: temporal leg · trail cap · merge rules
 
 Cloned the monorepo and read the engine (75k lines) across four parallel
 sweeps: corrections and a second absorption round, all LLM-free:
@@ -108,7 +396,7 @@ sweeps: corrections and a second absorption round, all LLM-free:
 - Harness fact: their LongMemEval runner needs only a 4-method duck-typed
   adapter to test Lemory; same-harness comparison path secured (roadmap).
 
-## Unreleased · Hindsight absorbed: belief fragments · time-range operators
+#### Hindsight absorbed: belief fragments · time-range operators
 
 Head-to-head with [Hindsight](https://github.com/vectorize-io/hindsight)
 (Vectorize's benchmark-armed agent memory · LongMemEval SOTA claims). Full
@@ -135,7 +423,7 @@ analysis in docs/COMPETITIVE.md; what it taught us shipped immediately:
 - Honest limits: their LongMemEval numbers are not yet reproduced on our
   harness (roadmap) · no superiority claim on that axis until same-harness.
 
-## Unreleased · gap audit vs Tolaria: trash bin · drag-move · saved views
+#### gap audit vs Tolaria: trash bin · drag-move · saved views
 
 An honest re-audit of "did we really absorb them?" found three console gaps
 that couldn't be excused as editor-only territory. All three closed:
@@ -162,7 +450,7 @@ that couldn't be excused as editor-only territory. All three closed:
   JS errors 0; engine/HTTP tests added (roundtrip, no-clobber restore,
   purge guard).
 
-## Unreleased · property inspector · list snippets · palette chord fix
+#### property inspector · list snippets · palette chord fix
 
 - **Frontmatter property inspector** (본문 탭 상단): flat `key: value` /
   `key: [list]` frontmatter renders as an editable panel · click a value to
@@ -181,7 +469,7 @@ that couldn't be excused as editor-only territory. All three closed:
   checked → cleanup; snippet rows on all 11 notes; Ctrl+K opens. JS errors
   0; 494 tests pass (new store-level snippet test included).
 
-## Unreleased · design system v2: the console gets a real visual language
+#### design system v2: the console gets a real visual language
 
 A token-first redesign of the whole console (app.css rewritten around a
 single ramp) · every color, size, shadow and motion now comes from :root
@@ -208,7 +496,7 @@ same semantics.
 - Verified hands-on across all 8 views + palette + both themes; JS errors 0;
   493 tests pass.
 
-## Unreleased · desktop-grade console shell: 하이라이트 편집기 · 리사이즈 · 상태바 · TOC
+#### desktop-grade console shell: 하이라이트 편집기 · 리사이즈 · 상태바 · TOC
 
 Closing the visible gap to desktop knowledge tools (Tolaria-class shells):
 
@@ -232,7 +520,7 @@ Closing the visible gap to desktop knowledge tools (Tolaria-class shells):
 - Verified hands-on in the browser (drag, type, click-through, both themes):
   highlight/textarea alignment measured at 0px drift, JS errors 0.
 
-## Unreleased · direct authoring: the console writes notes now, production-grade
+#### direct authoring: the console writes notes now, production-grade
 
 The console stops being read-mostly · you author notes in it, like Almanac's
 viewer-plus and Tolaria's editor, at web-console cost.
@@ -261,7 +549,7 @@ viewer-plus and Tolaria's editor, at web-console cost.
   end to end (create → type → live preview → wikilink autocomplete → rename
   → delete), JS errors 0.
 
-## Unreleased · dogfood UX pass: touched every screen, fixed the friction
+#### dogfood UX pass: touched every screen, fixed the friction
 
 Walked all eight views + palette as a real user (screenshot → critique →
 fix → re-verify), not a scripted check. What the walkthrough caught:
@@ -282,7 +570,7 @@ fix → re-verify), not a scripted check. What the walkthrough caught:
   navigation built last pass is discoverable instead of hidden.
 - Re-verified live after each fix; JS errors 0 across the whole tour.
 
-## Unreleased · usability pass: shortcuts everywhere, nothing ever lost
+#### usability pass: shortcuts everywhere, nothing ever lost
 
 - **Data-driven shortcuts + ? help**: one table drives the key handler AND
   the ?-overlay (Tolaria's command-manifest pattern, console-sized). ⌘1-8
@@ -303,7 +591,7 @@ fix → re-verify), not a scripted check. What the walkthrough caught:
 - All five flows browser-verified end-to-end (keynav-open, ⌘4 graph, ?
   overlay open/close, ⌘N-to-editor, leave-flush), JS errors 0.
 
-## Unreleased · desktop-grade console: editor, wikilink nav, themes, graph
+#### desktop-grade console: editor, wikilink nav, themes, graph
 
 **The console stops being a dashboard and starts being a workspace** · the
 Tolaria (Tauri/React desktop KB) UI was read at source level (504 component
@@ -335,7 +623,7 @@ web-console cost instead of a desktop stack:
   BlockNote WYSIWYG, spreadsheets, whiteboards, multi-window. The console
   edits honestly in markdown source · Obsidian stays the rich editor.
 
-## Unreleased · production architecture: engine / daemon / interfaces, enforced
+#### production architecture: engine / daemon / interfaces, enforced
 
 **The layers are now real, and a test keeps them real** (docs/ARCHITECTURE.md).
 
@@ -366,7 +654,7 @@ web-console cost instead of a desktop stack:
   HTTP(S)_PROXY env vars (ProxyHandler({})) · in proxy environments the
   daemon looked dead while uvicorn was up.
 
-## Unreleased · competitiveness sweep: 103 review passes, 6 fixes (docs/REVIEW.md)
+#### competitiveness sweep: 103 review passes, 6 fixes (docs/REVIEW.md)
 
 A full self-audit against the current market, item by item, with verdicts and
 receipts · 72 fresh checkpoints plus the 31 regression-tested findings from
@@ -386,7 +674,7 @@ the previous passes. Ledger committed as docs/REVIEW.md. Fixed this pass:
 - `proxy_capture`/`auto_consolidate` joined the console Settings (live PATCH).
 - ROUTINE.ko: pyramid promotion added to the daily-routine doc.
 
-## Unreleased · every surface gets the pyramid: proxy, panel UI, skills
+#### every surface gets the pyramid: proxy, panel UI, skills
 
 **The pivot finishes only when the new memory reaches every place agents
 actually live.** Three TDBAM territories absorbed, verified end-to-end:
@@ -416,7 +704,7 @@ actually live.** Three TDBAM territories absorbed, verified end-to-end:
   `/api/skills`, `POST /memory/consolidate`, `POST /memory/skills-extract`.
 - MCP grows to 19 tools (`extract_skills` joins `consolidate_memory`).
 
-## Unreleased · identity pivot: the memory pyramid (L2 scenes + L3 persona)
+#### identity pivot: the memory pyramid (L2 scenes + L3 persona)
 
 **Lemory is now, first, a long-term memory engine for AI agents.** The vault
 stays the substrate; Obsidian becomes one integration among several.
@@ -459,7 +747,7 @@ floor is weak, we differ:
 - `mcp` extra pinned `<2` (mcp 2.0 moved `mcp.server.fastmcp`; the 1.x
   FastMCP surface is what `lemory mcp` targets).
 
-## Unreleased · agent working memory: typed fragments, anchors, work threads
+#### agent working memory: typed fragments, anchors, work threads
 
 **An agent stops starting over, and the memory stays in your vault.**
 
@@ -505,7 +793,7 @@ adopted verbatim rather than reinvented: an agent that learned
 - `meta` on the write path cannot forge `lemory_generated`/`lemory_pending`,
   so the trash guard and the approval gate stay honest.
 
-## Unreleased · the memory loop closes: auto-remember, distill, messy-chat bench
+#### the memory loop closes: auto-remember, distill, messy-chat bench
 
 **A conversation is now a memory without anyone doing anything.**
 
@@ -532,7 +820,7 @@ adopted verbatim rather than reinvented: an agent that learned
 - New demo: `demo4_memoryloop.gif` - day-1 fact, day-30 recall in 4ms with
   citation, replayed from real pipeline output.
 
-## Unreleased · roleplay memory, exact-recall vectors, linear mention pass
+#### roleplay memory, exact-recall vectors, linear mention pass
 
 **Lemory measured as a roleplay long/short-term memory store, and two silent
 recall taxes removed.**

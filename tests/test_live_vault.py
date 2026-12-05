@@ -24,14 +24,26 @@ def _wait(predicate, timeout=15.0, interval=0.2):
     return False
 
 
+def _start_watcher(engine, **kw):
+    """Run the watcher on a thread and return once it is ARMED (observer
+    listening + catch-up sync done), never after a guessed sleep: an edit
+    made before the observer listens produces no event and was the cause of
+    this file's flakiness under load."""
+    ready, stop = threading.Event(), threading.Event()
+    t = threading.Thread(target=watch, args=(engine,), daemon=True,
+                         kwargs={"debounce": 0.4, "ready": ready, "stop": stop,
+                                 "catch_up": True, **kw})
+    t.start()
+    assert ready.wait(30), "watcher never armed"
+    return t, stop
+
+
 @pytest.fixture
 def watched(engine):
-    t = threading.Thread(target=watch, args=(engine,), kwargs={"debounce": 0.4}, daemon=True)
-    engine.index()
-    t.start()
-    time.sleep(0.3)  # let the observer arm
+    t, stop = _start_watcher(engine)
     yield engine
-    # watcher thread is daemon; test process exit reaps it
+    stop.set()
+    t.join(10)
 
 
 def test_live_session(watched, vault):
@@ -104,3 +116,56 @@ def test_wikilink_created_live(watched, vault):
         nbrs = eng.store.neighbors([docs["Trip Planning"]]).get(docs["Trip Planning"], [])
         return any(dst == docs.get("Dana Petrov") for dst, _, _ in nbrs)
     assert _wait(linked), "live wikilink edge never appeared"
+
+
+def _slow_observer_start(monkeypatch, before_start=None, delay=1.0):
+    """Make arming slow (a starved thread / cold watchdog import under
+    load) and optionally edit the vault inside that window."""
+    from watchdog.observers import Observer
+
+    orig = Observer.start
+
+    def slow(self, *a, **kw):
+        if before_start:
+            before_start()
+        time.sleep(delay)
+        return orig(self, *a, **kw)
+
+    monkeypatch.setattr(Observer, "start", slow)
+
+
+def test_edit_right_after_slow_arming_is_indexed(engine, vault, monkeypatch):
+    """Regression: the fixture used to sleep 0.3 s and hope the observer was
+    listening; with slow arming the first edit was lost (0/3 runs). The
+    watcher now signals `ready` only once it listens."""
+    _slow_observer_start(monkeypatch)
+    t, stop = _start_watcher(engine)
+    try:
+        (vault / "Arming Probe.md").write_text("zeppelin hangar inventory", encoding="utf-8")
+        assert _wait(lambda: any(h.title == "Arming Probe"
+                                 for h in engine.search("zeppelin hangar", k=5)))
+    finally:
+        stop.set()
+        t.join(10)
+
+
+def test_engine_watch_catches_edit_made_while_arming(engine, vault, monkeypatch):
+    """Regression: Engine.watch() indexed and THEN armed the observer, so a
+    note saved in between produced no event and stayed unsearchable until
+    its next edit. Now the catch-up sync runs after arming."""
+    note = vault / "Gap Note.md"
+    _slow_observer_start(monkeypatch, before_start=lambda: note.write_text(
+        "barometer calibration log", encoding="utf-8"), delay=0.2)
+    ready, stop = threading.Event(), threading.Event()
+    t = threading.Thread(target=engine.watch, kwargs={"ready": ready, "stop": stop},
+                         daemon=True)
+    t.start()
+    try:
+        assert ready.wait(30), "watcher never armed"
+        # no event for this file will ever arrive: only the catch-up sync
+        # can have indexed it, so it must be searchable right now
+        assert any(h.title == "Gap Note" for h in engine.search("barometer calibration", k=5))
+    finally:
+        stop.set()
+        t.join(10)
+    assert not t.is_alive(), "watcher did not stop on the stop event"

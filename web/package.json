@@ -1,0 +1,48 @@
+{
+  "name": "lemory-console",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "preview": "vite preview",
+    "astryx": "node node_modules/@astryxdesign/cli/clients/cli/bin/astryx.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@astryxdesign/core": "0.7.18",
+    "@astryxdesign/theme-butter": "0.7.18",
+    "@astryxdesign/theme-neutral": "0.7.18",
+    "@astryxdesign/theme-stone": "0.7.18",
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-markdown": "6.5.3",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.2",
+    "@lezer/highlight": "1.2.5",
+    "@lezer/markdown": "1.8.3",
+    "@stylexjs/stylex": "0.19.2",
+    "@tanstack/react-query": "5.108.4",
+    "codemirror": "6.0.2",
+    "d3-force": "3.0.1",
+    "lucide-react": "1.87.0",
+    "pretendard": "1.3.9",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@astryxdesign/cli": "0.7.18",
+    "@types/d3-force": "3.0.10",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "oxlint": "^1.94.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "5.1.2"
+  }
+}

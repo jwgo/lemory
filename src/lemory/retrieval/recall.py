@@ -16,6 +16,7 @@ no second store.
 """
 
 from __future__ import annotations
+from ..textio import read_text_any
 
 import re
 import time
@@ -150,7 +151,7 @@ def resume_case(engine, case: str, limit: int = 40) -> dict:
             open_items.append(row)
         if ftype == "episode":
             try:
-                body = (vault / d.path).read_text(encoding="utf-8", errors="replace")
+                body = read_text_any(vault / d.path)
             except OSError:
                 continue
             decisions.extend(_section(body, _DECISIONS_H))

@@ -14,6 +14,7 @@ Safety rules:
 """
 
 from __future__ import annotations
+from ..textio import read_text_any
 
 import json
 import logging
@@ -64,8 +65,12 @@ def _slug(text: str, fallback: str) -> str:
 
 
 def _safe_target(vault: Path, rel: str) -> Path:
-    target = (vault / rel).resolve()
-    if not str(target).startswith(str(vault.resolve()) + "/") and target != vault.resolve():
+    # is_relative_to compares path components, so it holds on Windows (where a
+    # hard-coded "/" prefix test rejected every path) and can't be fooled by a
+    # sibling directory that merely shares the vault's name as a prefix.
+    root = vault.resolve()
+    target = (root / rel).resolve()
+    if not target.is_relative_to(root):
         raise ValueError(f"path escapes the vault: {rel}")
     return target
 
@@ -93,7 +98,7 @@ class SavedMemory(str):
 # approval gate)
 _RESERVED_FM = frozenset(
     {"date", "source", "lemory", "lemory_generated", "lemory_pending", "tags",
-     "related", "possible_duplicate_of"}
+     "related", "possible_duplicate_of", "client"}
 )
 
 _TOKEN_RE = re.compile(r"[a-z0-9가-힣]+")
@@ -229,8 +234,12 @@ def save_memory(
             for k, v in meta.items()
             if v not in (None, "", [], ()) and k not in _RESERVED_FM
         )
+    # which AI client wrote it (claude-desktop, cursor, mcp-http, …): the
+    # memory inspector attributes writes from the note itself, not only from
+    # the event log's bounded ring buffer
+    client_line = f'client: "{_yaml_dq(client.strip())}"\n' if client and client.strip() else ""
     body = (
-        f"---\ndate: {today}\nsource: {source}\nlemory_generated: true\n"
+        f"---\ndate: {today}\nsource: {source}\n{client_line}lemory_generated: true\n"
         f"{pending_line}{meta_line}{tag_line}{related_line}---\n\n"
         f"{content.strip()}\n"
     )
@@ -247,7 +256,7 @@ def save_memory(
         except FileExistsError:
             target = base / f"{name} {n}.md"
             n += 1
-    rel = str(target.relative_to(vault))
+    rel = target.relative_to(vault).as_posix()
     engine.index(paths={rel})  # searchable immediately (no-op for pending notes)
     related_public = [{k: r[k] for k in ("path", "title", "sim", "near_duplicate")}
                       for r in related]
@@ -285,7 +294,7 @@ def append_to_note(engine, path: str, content: str, client: str = "") -> str:
         # fresh note created by Lemory → markable for undo
         target.write_text(
             f"---\nlemory_generated: true\n---\n\n# {title}{block}", encoding="utf-8")
-    rel = str(target.relative_to(vault))
+    rel = target.relative_to(vault).as_posix()
     engine.index(paths={rel})
     if engine.cfg.event_log:
         engine.store.log_event("append", client=client, path=rel,
@@ -314,7 +323,7 @@ def trash_ai_note(engine, path: str, client: str = "", human: bool = False) -> s
     if not target.is_file():
         raise ValueError(f"no such note: {path}")
     if not human:
-        head = target.read_text(encoding="utf-8", errors="replace")[:400]
+        head = read_text_any(target)[:400]
         ai_written = False
         if head.startswith("---") and head.count("---") >= 2:
             frontmatter = head.split("---", 2)[1]
@@ -331,12 +340,12 @@ def trash_ai_note(engine, path: str, client: str = "", human: bool = False) -> s
         dest = trash / f"{target.stem} {n}{target.suffix}"
         n += 1
     target.rename(dest)
-    rel = str(Path(path))
+    rel = Path(path).as_posix()
     _trash_map_set(engine, dest.name, rel)   # restore knows the home folder
     engine.index(paths={rel})  # removes it from the index
     if engine.cfg.event_log:
         engine.store.log_event("trash", client=client, path=rel)
-    return str(dest.relative_to(vault))
+    return dest.relative_to(vault).as_posix()
 
 
 # ---------------------------------------------------------------- trash bin
@@ -405,7 +414,7 @@ def restore_note(engine, name: str, client: str = "") -> str:
     if name in m:
         del m[name]
         engine.store.set_meta(_TRASH_MAP_KEY, json.dumps(m, ensure_ascii=False))
-    rel = str(dest.relative_to(vault))
+    rel = dest.relative_to(vault).as_posix()
     engine.index(paths={rel})
     if engine.cfg.event_log:
         engine.store.log_event("restore", client=client, path=rel)
@@ -437,14 +446,22 @@ def list_pending(engine) -> list[dict]:
     the index, so the index can't answer this."""
     vault = engine.cfg.resolved_vault()
     out = []
+    skip = {".trash", ".obsidian", ".git", ".lemory", "node_modules"}
     for p in sorted(vault.rglob("*.md")):
-        if ".trash" in p.parts or ".obsidian" in p.parts:
+        if skip.intersection(p.parts):
             continue
-        head = p.read_text(encoding="utf-8", errors="replace")[:400]
-        if head.startswith("---") and _PENDING_RE.search(head.split("---", 2)[1]
-                                                         if head.count("---") >= 2 else ""):
+        # the flag lives in the frontmatter: read 512 bytes, not the whole
+        # note (a full read of every note took ~3 s cold on 4,400 notes)
+        try:
+            with open(p, "rb") as fh:
+                head = fh.read(512).decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        # frontmatter = up to the closing fence, or the whole head when the
+        # fence lies past 512 bytes (Lemory writes the flag near the top)
+        if head.startswith("---") and _PENDING_RE.search(head[3:].split("\n---", 1)[0]):
             out.append({
-                "path": str(p.relative_to(vault)),
+                "path": p.relative_to(vault).as_posix(),
                 "title": p.stem,
                 "mtime": p.stat().st_mtime,
             })
@@ -458,7 +475,7 @@ def approve_memory(engine, path: str, client: str = "") -> str:
     target = _safe_target(vault, path)
     if not target.is_file():
         raise ValueError(f"no such note: {path}")
-    text = target.read_text(encoding="utf-8", errors="replace")
+    text = read_text_any(target)
     if not (text.startswith("---") and text.count("---") >= 2):
         raise ValueError("not a pending note (no frontmatter)")
     fm, rest = text.split("---", 2)[1], text.split("---", 2)[2]
@@ -466,7 +483,7 @@ def approve_memory(engine, path: str, client: str = "") -> str:
         raise ValueError("not a pending note (no 'lemory_pending: true' marker)")
     fm = _EXCLUDE_RE.sub("", _PENDING_RE.sub("", fm)).replace("\n\n", "\n")
     target.write_text(f"---{fm}---{rest}", encoding="utf-8")
-    rel = str(target.relative_to(vault))
+    rel = target.relative_to(vault).as_posix()
     engine.index(paths={rel})  # now searchable
     if engine.cfg.event_log:
         engine.store.log_event("approve", client=client, path=rel)

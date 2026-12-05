@@ -15,7 +15,8 @@ SRC = Path(__file__).parent.parent / "src" / "lemory"
 # daemon module, providers (transport-level model wiring for STT/TTS/Gemma
 # streams) and storage types · never on ingestion/retrieval internals.
 _FORBIDDEN_IN_INTERFACES = re.compile(
-    r"from\s+(?:lemory|\.\.)\.?(ingestion|retrieval)\b|import\s+lemory\.(ingestion|retrieval)\b"
+    r"from\s+(?:lemory|\.\.)\.?(ingestion|retrieval|brain)\b"
+    r"|import\s+lemory\.(ingestion|retrieval|brain)\b"
 )
 
 
@@ -34,21 +35,49 @@ def test_interfaces_only_call_the_engine_facade():
         "verb instead:\n" + "\n".join(offenders))
 
 
+def _imports_interfaces(line: str) -> bool:
+    """An import statement naming the interfaces package · comments are
+    prose (\"interfaces/http.py imports it from here\"), not dependencies."""
+    code = line.split("#", 1)[0]
+    return bool(re.search(r"\binterfaces\b", code)) and "import" in code
+
+
+def test_interface_import_detector():
+    assert _imports_interfaces("from .interfaces.http import build_app")
+    assert _imports_interfaces("    import lemory.interfaces.cli as cli")
+    assert _imports_interfaces("from ..interfaces import http  # needed")
+    assert not _imports_interfaces("import tomllib  # interfaces/http.py imports it")
+    assert not _imports_interfaces("# the interfaces layer must import nothing here")
+
+
 def test_engine_side_never_imports_interfaces():
     offenders = []
-    for folder in ("ingestion", "retrieval", "storage", "providers"):
+    for folder in ("ingestion", "retrieval", "storage", "providers", "brain"):
         for f in _py_files(SRC / folder):
             for i, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
-                if re.search(r"\binterfaces\b", line) and "import" in line:
+                if _imports_interfaces(line):
                     offenders.append(f"{folder}/{f.name}:{i}: {line.strip()}")
     for name in ("engine.py", "assistant.py", "config.py", "daemon.py"):
         f = SRC / name
         for i, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
-            if re.search(r"\binterfaces\b", line) and "import" in line:
+            if _imports_interfaces(line):
                 offenders.append(f"{name}:{i}: {line.strip()}")
     assert not offenders, (
         "engine layer imported an interface (dependency must point inward):\n"
         + "\n".join(offenders))
+
+
+def test_brain_package_exists_and_is_engine_side():
+    """The second-brain features (today/inbox/review/…) are domain code: they
+    live in `lemory.brain`, reached from interfaces only through Engine verbs,
+    and never import an interface themselves (both directions are checked
+    above; this pins that the folder is actually scanned)."""
+    assert (SRC / "brain" / "__init__.py").is_file()
+    assert _py_files(SRC / "brain"), "brain/ has no modules to check"
+    pat = _FORBIDDEN_IN_INTERFACES
+    assert pat.search("from ..brain.today import today")
+    assert pat.search("from lemory.brain import inbox")
+    assert pat.search("import lemory.brain.review")
 
 
 def test_daemon_module_stays_process_level():

@@ -19,7 +19,7 @@ from .config import LemoryConfig, load_config
 from .engine import Engine, create_engine
 from .storage import ChunkHit
 
-__version__ = "0.1.0"
+__version__ = "0.4.0"
 __all__ = [
     "configure", "index", "watch", "search", "ask", "status", "reset",
     "Engine", "LemoryConfig", "ChunkHit", "Answer", "create_engine",
@@ -58,8 +58,8 @@ def search(query: str, k: int = 8, **kw) -> list[ChunkHit]:
     return _get().search(query, k=k, **kw)
 
 
-def ask(question: str, k: int = 8) -> Answer:
-    return _get().ask(question, k=k)
+def ask(question: str, k: int | None = None, deep: bool = False) -> Answer:
+    return _get().ask(question, k=k, deep=deep)
 
 
 def status() -> dict:

@@ -14,6 +14,7 @@ Keyless installs skip capture gracefully (summarizing needs an LLM).
 """
 
 from __future__ import annotations
+from ..textio import read_text_any
 
 import json
 import shlex
@@ -38,7 +39,7 @@ def parse_transcript(path: Path) -> str:
     """Claude Code transcripts are JSONL; pull out the user/assistant text."""
     parts: list[str] = []
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = read_text_any(path).splitlines()
     except OSError:
         return ""
     for line in lines:

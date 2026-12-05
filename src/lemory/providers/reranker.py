@@ -82,3 +82,41 @@ def rerank_scores(query: str, docs: list[str], repo: str = DEFAULT_REPO,
         llm = _model(repo, file)
         # cap each candidate so the query+doc prompt stays well within n_ctx
         return [_score(llm, query, d[:1600]) for d in docs]
+
+
+# ---------------------------------------------------------------- ONNX backend
+# Torch-free, compiler-free alternative for installs without llama.cpp:
+# fastembed's TextCrossEncoder (already a base dependency). Default model is
+# BAAI's multilingual bge-reranker-v2-m3 as onnx-community's int8 export
+# (~0.57 GB, Korean-capable). XLM-R-large sized: on a laptop CPU a top-20
+# rerank costs seconds, so it stays strictly opt-in (cfg.reranker).
+DEFAULT_ONNX_MODEL = "BAAI/bge-reranker-v2-m3-int8"
+_ONNX: dict = {}
+
+
+def onnx_available() -> bool:
+    from importlib.util import find_spec
+    return find_spec("fastembed") is not None
+
+
+def rerank_scores_onnx(query: str, docs: list[str], model: str = DEFAULT_ONNX_MODEL) -> list[float]:
+    """Cross-encoder relevance per doc, squashed to [0,1] (higher = better)."""
+    if not docs:
+        return []
+    with _LOCK:
+        enc = _ONNX.get(model)
+        if enc is None:
+            from fastembed.rerank.cross_encoder import TextCrossEncoder
+
+            enc = _ONNX[model] = TextCrossEncoder(model_name=model)
+        raw = list(enc.rerank(query, docs, batch_size=len(docs)))
+    return [1.0 / (1.0 + math.exp(-float(s))) for s in raw]
+
+
+def backend(cfg) -> str:
+    """Which reranker runs: cfg.reranker_backend, or auto = llama.cpp
+    (Qwen3-Reranker, GPU-capable) when installed, else the ONNX cross-encoder."""
+    b = str(getattr(cfg, "reranker_backend", "auto") or "auto")
+    if b in ("llamacpp", "onnx"):
+        return b
+    return "llamacpp" if available() else "onnx"

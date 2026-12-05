@@ -71,7 +71,7 @@ def test_data_dir_defaults_inside_vault(tmp_path):
 def test_lemory_toml_discovery(tmp_path, monkeypatch):
     v = tmp_path / "vault"
     v.mkdir()
-    (tmp_path / "lemory.toml").write_text(f'[lemory]\nvault = "{v}"\nchunk_chars = 999\n')
+    (tmp_path / "lemory.toml").write_text(f'[lemory]\nvault = "{v.as_posix()}"\nchunk_chars = 999\n')
     monkeypatch.chdir(tmp_path)
     cfg = load_config()
     assert cfg.vault == v

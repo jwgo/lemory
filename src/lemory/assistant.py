@@ -36,32 +36,17 @@ def remember_intent(text: str) -> str | None:
     return None
 
 
-_ANAPHORA = ("그거", "그건", "그때", "그게", "그 ", "이거", "이건", "아까", "방금",
-             "걔", "쟤", "거기", "it ", "that ", "this ")
+def contextual_query(question: str, msgs: list[dict], store=None) -> str:
+    """Follow-up repair: retrieval on '그건 언제였지?' alone finds nothing.
+    One implementation for every surface (console assistant, /api/search,
+    /api/ask/stream): `retrieval.followup.followup_query` carries salient
+    terms from recent turns · including the ASSISTANT's last answer, where
+    the antecedent of '그 사람' usually lives · into context-dependent turns
+    only. `msgs` ends with the current user turn."""
+    from .retrieval.followup import followup_query
 
-
-def contextual_query(question: str, msgs: list[dict]) -> str:
-    """Follow-up repair: retrieval on '그건 언제였지?' alone finds nothing ·
-    when the turn is short or anaphoric, retrieve on the recent conversation
-    plus this one. The antecedent of '그 사람/그거' usually lives in the
-    ASSISTANT's last answer (e.g. it named '김지수'), not just the user's
-    previous question · so fold in both. Generation still sees the raw turn
-    (history covers it)."""
-    q = question.strip()
-    anaphoric = len(q) <= 16 or any(q.startswith(a) or f" {a}" in f" {q}" for a in _ANAPHORA)
-    if not anaphoric:
-        return question
-    prev_user = [m for m in msgs[:-1] if m.get("role") == "user"]
-    prev_asst = [m for m in msgs[:-1] if m.get("role") == "assistant"]
-    if not prev_user and not prev_asst:
-        return question
-    parts = []
-    if prev_user:
-        parts.append(str(prev_user[-1]["content"])[:160])
-    if prev_asst:  # the answer that introduced the entity the user now refers to
-        parts.append(str(prev_asst[-1]["content"])[:160])
-    parts.append(question)
-    return " ".join(parts)
+    history = msgs[:-1] if msgs and str(msgs[-1].get("content", "")) == question else msgs
+    return followup_query(question, history, store=store)[0]
 
 
 def save_from_chat(engine, content: str, client: str = "assistant") -> str:
@@ -96,12 +81,17 @@ def prepare_chat_turn(engine, msgs: list[dict], client: str = "assistant") -> Ch
     session additionally folds in the vault boot context (the pyramid's
     always-inject tier), so "요새 나 뭐 하고 있었지?" answers without
     retrieval luck."""
-    from .retrieval.answer import SYSTEM, build_context
+    from .retrieval.answer import SYSTEM, build_context, standing_hits
 
     cfg = engine.cfg
     question = str(msgs[-1]["content"])
-    retrieval_q = contextual_query(question, msgs)
+    retrieval_q = engine.followup_query(question, msgs[:-1])[0]
     hits = engine.search(retrieval_q, k=cfg.assistant_k)
+    # RETRIEVAL-2: the user's standing instructions lead the notes, labelled
+    pins = standing_hits(engine, question)
+    if pins:
+        ids = {p.chunk_id for p in pins}
+        hits = pins + [h for h in hits if h.chunk_id not in ids]
     context = build_context(
         hits, store=engine.store, neighbor_chars=cfg.context_neighbor_chars,
     ) if hits else "(관련 노트를 찾지 못했습니다.)"

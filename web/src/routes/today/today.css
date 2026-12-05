@@ -1,0 +1,414 @@
+/* 오늘 — the daily note on paper, a quiet briefing beside it. Tokens only. */
+
+.lm-today-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--lm-rail-width);
+  gap: var(--spacing-10);
+  align-items: start;
+}
+
+.lm-today-main {
+  display: grid;
+  gap: var(--spacing-6);
+  min-width: 0;
+  max-width: calc(var(--lm-read-width) + var(--spacing-12));
+}
+
+.lm-today-rail {
+  min-width: 0;
+  display: grid;
+  gap: var(--spacing-6);
+}
+
+@media (max-width: 1080px) {
+  .lm-today-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--spacing-8);
+  }
+  .lm-today-main {
+    max-width: none;
+  }
+  .lm-today-rail {
+    border-top: 1px solid var(--color-border);
+    padding-top: var(--spacing-6);
+  }
+  .lm-today-grid.is-first-run .lm-today-rail {
+    order: -1;
+    border-top: 0;
+    padding-top: 0;
+  }
+}
+
+/* ---------------------------------------------------------------- header */
+
+.lm-today-datenav {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  flex-wrap: wrap;
+}
+
+.lm-today-indexing {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  margin: calc(-1 * var(--spacing-3)) 0 var(--spacing-6);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.lm-today-indexing-bar {
+  flex: none;
+  position: relative;
+  width: 64px;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--color-background-muted);
+  overflow: hidden;
+}
+
+.lm-today-indexing-bar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--color-text-secondary);
+  transition: width 400ms var(--lm-ease);
+}
+
+/* ---------------------------------------------------------------- capture */
+
+.lm-today-capture {
+  display: grid;
+  gap: var(--spacing-1-5);
+}
+
+.lm-today-capture-row {
+  display: flex;
+  gap: var(--spacing-2);
+  align-items: flex-start;
+}
+
+.lm-today-capture-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.lm-today-capture-hint {
+  margin: 0;
+}
+
+.lm-today-capture-hint a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--color-border-emphasized);
+  text-underline-offset: 2px;
+}
+
+/* ---------------------------------------------------------------- daily note */
+
+.lm-today-daily {
+  display: grid;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+
+.lm-today-daily-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  flex-wrap: wrap;
+  padding-bottom: var(--spacing-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.lm-today-daily-path {
+  font-family: var(--font-family-code);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1 1 8em;
+}
+
+.lm-today-daily-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  flex-wrap: wrap;
+}
+
+.lm-today-editor {
+  min-height: 22rem;
+}
+
+.lm-today-daily-skeleton {
+  gap: var(--spacing-3);
+  padding-top: var(--spacing-6);
+}
+
+.lm-today-daily-skeleton > span {
+  display: block;
+  height: 14px;
+  border-radius: var(--radius-inner);
+  background: var(--color-background-muted);
+}
+
+.lm-today-daily-skeleton > span:nth-child(2) {
+  width: 80%;
+}
+
+.lm-today-daily-skeleton > span:nth-child(3) {
+  width: 55%;
+}
+
+/* ---------------------------------------------------------------- briefing */
+
+.lm-today-briefing {
+  display: grid;
+  gap: var(--spacing-8);
+  min-width: 0;
+}
+
+.lm-today-rail-skeleton {
+  display: grid;
+  gap: var(--spacing-8);
+}
+
+.lm-today-rail-skeleton .lm-today-section {
+  display: grid;
+  gap: var(--spacing-2);
+}
+
+.lm-today-section {
+  min-width: 0;
+}
+
+.lm-today-quiet {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+}
+
+.lm-today-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1) var(--spacing-4);
+}
+
+.lm-today-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  padding: var(--spacing-1) 0;
+  color: var(--color-text-secondary);
+  text-decoration: none;
+  font-size: var(--font-size-sm);
+  border-radius: var(--radius-inner);
+}
+
+.lm-today-count .lm-count {
+  padding: 0 var(--spacing-2);
+  color: var(--color-text-primary);
+}
+
+.lm-today-count:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .lm-today-count:hover {
+    color: var(--color-text-primary);
+  }
+}
+
+.lm-today-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  border-top: 1px solid var(--color-border);
+}
+
+.lm-today-list > li {
+  min-width: 0;
+}
+
+.lm-today-row {
+  padding-inline: var(--spacing-1);
+}
+
+.lm-today-row-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+
+.lm-today-row-inline {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: var(--spacing-3);
+}
+
+.lm-today-row-inline .lm-row-meta {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.lm-today-tag {
+  flex: none;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.lm-today-hash {
+  color: var(--color-text-secondary);
+}
+
+/* open loops: a checkbox beside a link row */
+
+.lm-today-loop {
+  display: grid;
+  grid-template-columns: var(--spacing-6) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--spacing-1);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.lm-today-loop-check {
+  padding-top: var(--spacing-3);
+  display: flex;
+  justify-content: center;
+}
+
+.lm-today-loop-body {
+  display: grid;
+  gap: var(--spacing-1);
+  padding: var(--spacing-3) var(--spacing-1) var(--spacing-3) 0;
+  color: inherit;
+  text-decoration: none;
+  min-width: 0;
+  border-radius: var(--radius-inner);
+}
+
+.lm-today-loop-body:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .lm-today-loop-body:hover .lm-today-loop-text {
+    text-decoration: underline;
+    text-decoration-color: var(--color-border-emphasized);
+    text-underline-offset: 3px;
+  }
+}
+
+.lm-today-loop-text {
+  color: var(--color-text-primary);
+  line-height: 1.5;
+}
+
+.lm-today-loop-src {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.lm-today-loop.is-done .lm-today-loop-text {
+  text-decoration: line-through;
+  color: var(--color-text-secondary);
+}
+
+.lm-today-loop.is-done {
+  transition: opacity 240ms var(--lm-ease);
+  opacity: 0.6;
+}
+
+/* AI writes: a link row with an undo button */
+
+.lm-today-ai {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.lm-today-ai-body {
+  flex: 1;
+  display: grid;
+  gap: var(--spacing-1);
+  padding: var(--spacing-3) var(--spacing-1);
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--radius-inner);
+}
+
+.lm-today-ai-body:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .lm-today-ai-body:hover {
+    background: var(--color-overlay-hover);
+  }
+}
+
+.lm-today-stats {
+  margin: 0;
+}
+
+/* ---------------------------------------------------------------- first run */
+
+.lm-today-welcome {
+  display: grid;
+  gap: var(--spacing-5);
+  padding: var(--spacing-6) var(--spacing-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background: var(--color-background-surface);
+}
+
+.lm-today-welcome-vault {
+  display: grid;
+  gap: var(--spacing-2);
+  padding-top: var(--spacing-4);
+  border-top: 1px solid var(--color-border);
+}
+
+.lm-today-welcome-vault p {
+  margin: 0;
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+}
+
+/* ---------------------------------------------------------------- narrow */
+
+@media (max-width: 520px) {
+  .lm-today .lm-pagehead {
+    align-items: flex-start;
+  }
+  .lm-today-datenav {
+    width: 100%;
+  }
+  .lm-today-row-inline {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lm-today-editor {
+    min-height: 16rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lm-today-indexing-bar > span,
+  .lm-today-loop.is-done {
+    transition: none;
+  }
+}

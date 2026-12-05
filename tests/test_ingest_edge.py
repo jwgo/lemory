@@ -79,7 +79,7 @@ def test_agent_instruction_files_not_indexed(tmp_path):
     (v / "real.md").write_text("knowledge")
     (v / "sub" / "AGENTS.md").write_text("a note that happens to share the name")
     files = iter_vault_files(v, ["**/*.md"], [])
-    assert {str(f.relative_to(v)) for f in files} == {"real.md", "sub/AGENTS.md"}
+    assert {f.relative_to(v).as_posix() for f in files} == {"real.md", "sub/AGENTS.md"}
 
 
 def test_self_mention_not_linked(engine, vault):
@@ -99,7 +99,8 @@ def test_stub_enrichment_makes_stub_findable(engine, vault):
     )
     (vault / "Movie Log.md").write_text(
         "Watched [[Dune Part Two]] last weekend — the sandworm ride sequence "
-        "in IMAX was the best theater experience of the year."
+        "in IMAX was the best theater experience of the year.",
+        encoding="utf-8",
     )
     engine.index()
     store = engine.store

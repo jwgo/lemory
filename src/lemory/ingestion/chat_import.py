@@ -171,7 +171,7 @@ def import_conversations(engine, file: Path, folder: str = "chats",
             f"# {title}\n\n{body}\n",
             encoding="utf-8",
         )
-        written.append(str(target.relative_to(vault)))
+        written.append(target.relative_to(vault).as_posix())
 
     if written:
         engine.index(paths=set(written))

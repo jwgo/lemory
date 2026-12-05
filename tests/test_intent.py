@@ -42,7 +42,16 @@ def test_ask_widens_for_list_question(engine):
         return orig(q, k=k, **kw)
 
     engine.search = spy
+    # the fixture's answer model is a cloud one (Gemini key) → auto budget 20;
+    # pin the local budget to test the widening itself
+    engine.cfg.ask_k = 8
     engine.ask("What projects exist? List all of them")
     assert calls["k"] == 16
     engine.ask("what is the mercury initiative price decision?")
     assert calls["k"] == 8
+    # auto budget for a cloud answerer: 20, widened up to the adaptive cap
+    engine.cfg.ask_k = 0
+    engine.ask("what is the mercury initiative price decision?")
+    assert calls["k"] == 20
+    engine.ask("What projects exist? List all of them")
+    assert calls["k"] == 24

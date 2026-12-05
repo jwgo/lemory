@@ -8,7 +8,7 @@
 
 [![CI](https://github.com/jwgo/lemory/actions/workflows/ci.yml/badge.svg)](https://github.com/jwgo/lemory/actions)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 [![Benchmarks](https://img.shields.io/badge/benchmarks-reproducible-orange.svg)](BENCHMARKS.md)
 [![KorMapleQA](https://img.shields.io/badge/KorMapleQA-2%2C075%20questions-yellow.svg)](benchmarks/data/kormapleqa/README.md)
 
@@ -37,8 +37,8 @@ filesystems are **virtual**: `viking://` paths over their database. Lemory
 starts from the opposite end: **the real files you already own ARE the
 database.** `ls`, `grep`, `git`, and Obsidian remain your admin tools, and
 the cost of leaving is zero. And we prove, on the same harness, against
-every competitor we can run, that this choice doesn't cost performance.
-Measurably, it wins.
+every competitor we can run, that this choice doesn't cost performance; on
+those harnesses (v0.3.0 era, through August 2026) it came out ahead.
 
 - **One file system for all context**: typed memory fragments, scene
   narratives, the persona, extracted skills, and your notes, all plain
@@ -51,10 +51,20 @@ Measurably, it wins.
   write time; Lemory **derives them deterministically at read time**: zero
   LLM calls, zero drift from the source. Session boot is the pyramid's job:
   persona + scene map at 1/48.8 of the raw-dump tokens.
-- **Retrieval is measured, and fast**: semantic + Korean-aware keyword +
+- **Retrieval is built by measuring it**: semantic + Korean-aware keyword +
   your `[[wikilink]]` graph + explicit time windows, fused four-leg hybrid.
-  Same-harness: keyless 0.983 @ 40 ms, embedding-free fast mode 0.967 @
-  6.9 ms. Losses published too.
+  On the KorQuAD harness (2026-08): keyless 0.983 @ 40 ms, embedding-free
+  fast mode 0.967 @ 6.9 ms. In 2026-12 we also measured answer accuracy on
+  public long-term-memory benchmarks, weak spots included
+  ([below](#december-2026-measurements-public-memory-benchmarks-040)).
+- **A second brain you use daily**: `lemory today` (the day's briefing),
+  `lemory capture` (a line or a web clip into the inbox), `lemory review`
+  (spaced recall), and **KakaoTalk chat exports and 한글 HWP/HWPX
+  documents** as imports. Everything lands as plain `.md` in the vault.
+- **Pick an answer model, or none**: with an Anthropic key Claude Haiku
+  answers; otherwise a Gemini or OpenAI key, or a local Ollama / LM Studio
+  server. With no key at all, search, capture and imports still run entirely
+  on your machine.
 - **Observable**: every query, every note an AI wrote (one-click undo),
   per-client usage on a timeline. All local, one SQLite file.
 - **Self-evolving**: sessions distill into fact atoms, promote into scene
@@ -69,8 +79,8 @@ Measurably, it wins.
 
 The industry's memory products want your knowledge as rows in *their*
 database. We think the file you already own is the better database, and we
-spent the benchmarks proving it doesn't cost you accuracy. The opposite,
-measurably.
+spent the benchmarks (through August 2026) showing it doesn't cost you
+accuracy on the harnesses we ran.
 
 ## Why it wins in this market (as of August 2026)
 
@@ -79,7 +89,11 @@ benchmark suites and survey literature, and the industry's required-capability
 list has converged: multi-signal retrieval, metadata filtering, temporal
 reasoning, update semantics (preserving contradictions and drift),
 observability, and token efficiency. **Lemory covers the whole list, with a
-reproducible number attached to each item.**
+reproducible number attached to each item.** The numbers and comparisons in
+this section were measured on v0.3.0-era harnesses through August 2026 and
+were not re-run for 0.4.0; the 0.4.0 measurements on public memory
+benchmarks are in
+[December 2026 measurements](#december-2026-measurements-public-memory-benchmarks-040).
 
 | What the market demands | Lemory's answer | Measured |
 |---|---|---|
@@ -103,22 +117,65 @@ On top of that, four axes are structurally hard for competitors to follow:
    et al.) sit on thousands of LLM tokens per query.
 3. **Korean (and CJK) as a first-class citizen.** Every top player in this
    space is English-first. Closing that gap requires multilingual benchmarks
-   like the ones we publish, and we are the only ones publishing them
-   (KorMapleQA, 2,075 questions).
-4. **A measurement culture.** Lemory is the only project in this market
-   publishing same-harness cross-tool numbers, including losses, failed
+   like the ones we publish, and as far as we knew in August 2026 nobody
+   else was publishing them (KorMapleQA, 2,075 questions).
+4. **A measurement culture.** As far as we knew in August 2026, no other
+   project in this market published same-harness cross-tool numbers,
+   including losses, failed
    experiments, and regressions. In a market where benchmark claims face
    immediate community scrutiny, that is itself a moat.
 
 ## The receipts, up front
 
-Every number regenerates from committed code and public data. Methodology,
-losses, and open problems: [BENCHMARKS.md](BENCHMARKS.md).
+The charts below and the numbers through August 2026 regenerate from
+committed code and public data (the December answer accuracies in the next
+section reproduce in protocol only; BENCHMARKS §15 says exactly how far).
+Methodology, losses, and open problems: [BENCHMARKS.md](BENCHMARKS.md).
 
 <div align="center">
 <img src="docs/assets/chart_kormapleqa.svg" width="840" alt="KorMapleQA standings">
 <img src="docs/assets/chart_latency.svg" width="840" alt="Latency comparison, log scale">
 </div>
+
+## December 2026 measurements: public memory benchmarks (0.4.0)
+
+Not just retrieval this time: **answers**. Claude Haiku reads the context
+Lemory assembles and answers in one call (no agentic search, no LLM at
+indexing time); Haiku then grades blind with each benchmark's judge prompt.
+No API key was used (both roles ran as Haiku subagents), so read these as
+"Haiku answerer + Haiku grader", graded by a model, not by people. All
+numbers are on the **dev split**, the same questions the 0.4.0 defaults
+were tuned on (EngramaBench excepted: first run, never tuned on). Held-out
+splits exist and are unspent. Small n: read them as direction (roughly
+±0.08 at n=60).
+
+| set | what it is | n | accuracy |
+|---|---|---|---|
+| LongMemEval-S (English, 2024) | about 50 chat sessions per question | 60 | **0.90** |
+| LongMemEval, Korean translation, pooled | all 940 sessions in ONE vault (harder than the official setting) | 60 | **0.78 to 0.83** (ceiling with the gold sessions handed over: 0.85 to 0.88) |
+| EngramaBench (2026-04) | 5 personas × 20 conversations, first run | 60 | **0.85** |
+| BEAM 100K (2025-10) | long single-user chats, ten memory abilities | 16 | **0.64** |
+| HERB (2025-06) | work material: Slack, meetings, PRs, docs | 14 | **0.38 to 0.43** |
+
+Retrieval only (no LLM, dev): Korean pooled LongMemEval note_all@10 0.783 ·
+English LongMemEval 0.950 · ko_rag mrr@10 0.928 · AutoRAG nDCG@10 0.953 ·
+Ko-StrategyQA nDCG@10 0.763 (vector-only edges it there at 0.767). Search
+p50 is about 75 to 105 ms on the 940-session vault.
+
+- **Work material (HERB) is the weak spot.** Company and person questions
+  mostly fail: they need an ID-to-name join across artifacts.
+- Temporal questions across topics are the weakest conversational family
+  (0.67).
+- Published LongMemEval-S results from memory vendors are self-reported and
+  use different answer models and judges; we do not rank these numbers
+  against them.
+- There is no public Korean long-term-memory QA benchmark, so there is no
+  external Korean leaderboard to compare with; the Korean set above is an
+  unofficial pooled setting of a machine translation.
+
+Per-type scores, method, reproduction commands and data licences (HERB and
+LoCoMo are CC BY-NC 4.0: you fetch the data yourself, the repo holds only id
+manifests and hashes) are in [BENCHMARKS §15](BENCHMARKS.md).
 
 ## Same question, three real tools, live
 
@@ -150,17 +207,26 @@ Gemini models end to end:
 ## Start with one command
 
 ```bash
-pipx install "git+https://github.com/jwgo/lemory"
-lemory up ~/Obsidian/MyVault     # config → index → dashboard, in one command
+pipx install "git+https://github.com/jwgo/lemory"   # Python 3.11+
+lemory up ~/Obsidian/MyVault     # config → console opens → first index in the background
 lemory ask "요새 내가 하던 그 프로젝트 어디까지 했지?"
 ```
 
-`lemory up` is the one way in - it picks the best mode automatically: a Gemini
-key if it finds one (cloud embeddings + answers), otherwise the **on-device
-stack that ships by default** (Korean-tuned e5-small-ko-v2 embeddings + Gemma 4
-answers, no key, no daemon), so search works with no setup. Run it bare
-(`lemory up`) and it prompts for the vault; pass `--key <KEY>` for Gemini. Model
-and search settings live in the dashboard's **Settings**.
+`lemory up` is the one way in. Run it bare and it prompts for the vault, and
+offers to create a missing folder (`--create`). Search needs **no key**: the
+bundled Korean-tuned e5-small-ko-v2 embedder runs on your machine, and while
+the model is still downloading Lemory starts with keyword search and turns
+semantic search on by itself once it is ready. The console opens right away;
+the first index runs behind it.
+
+Answers (`ask`) need an answer model. With `ANTHROPIC_API_KEY` set, Claude
+(Haiku by default) answers; otherwise a Gemini key (`--key <KEY>` saves
+one), an OpenAI key, a local Ollama / LM Studio server via
+`openai_base_url`, or on-device Gemma 4 after `pip install "lemory[llama]"`
+(llama-cpp-python has no prebuilt Windows wheels, so on Windows a local
+server is the easy route). With none of these, `ask` shows the
+best-matching notes instead. Model and search settings live in the
+console's **설정 Settings**.
 
 Then **`lemory daemon start` keeps the backend running** (survives the
 terminal; `status`/`logs`/`stop` manage it, stale pidfiles are auto-cleaned;
@@ -198,8 +264,16 @@ lemory skill install claude-code    # and teach the assistant to use it well
 The `--client` name is how each app shows up in the dashboard's per-client
 usage. You always know who is reading and writing your memory.
 
-Twenty tools (with MCP behavior annotations, so clients know what's
-read-only). Read: `search_notes` · `ask_notes` · `recent_notes` ·
+While `lemory serve` (or the daemon) runs, the same tools are also served
+over **Streamable HTTP at `http://127.0.0.1:8377/mcp`** (needs the `mcp`
+extra; the server's host guard and token auth apply).
+
+Twenty-three tools (with MCP behavior annotations, so clients know what's
+read-only). Read: `search_notes` (concise excerpts by default, with dates;
+`as_of` sets the reference day) · `grep_notes` (**exact match** for IDs,
+names, numbers, with line numbers) · `ask_notes` (`deep=true` lets the
+answer model request a few more rounds of search / grep / line reads) ·
+`recent_notes` ·
 `read_note` (**tiered loading**: `level=abstract|overview|full` · judge
 relevance from the L0 line, pay for the raw file only when needed) ·
 `context_tree` (browse the vault like a filesystem: folder tree + one L0
@@ -209,14 +283,16 @@ mentions as [[link]] proposals with the mention's sentence) · `vault_status`
 anchors, open cases, recent activity; ~ms, zero LLM at call time). Write:
 `save_memory` (with consolidation: related existing memories get linked,
 near-duplicates get flagged) · `append_note` (never overwrites, can't escape
-the vault). Plus the eight agent-memory tools below.
+the vault) · `capture` (a line or a URL into the inbox). `today` returns the
+day at a glance. Plus the eight agent-memory tools below.
 
 ### Agent working memory: remember → recall → reflect → resume
 
-The six tools that make an agent stop starting over. A fragment is **typed**
+The tools that make an agent stop starting over. A fragment is **typed**
 · `fact`, `decision`, `error`, `preference`, `procedure`, `relation`,
-`episode` · and optionally tied to a `case`, a work thread that outlives the
-session.
+`episode`, `belief` (with a 0-1 confidence; re-remembering the same title
+revises it in place) · and optionally tied to a `case`, a work thread that
+outlives the session.
 
 | Tool | What it does |
 |---|---|
@@ -335,11 +411,16 @@ indexed before, the flag removes it.
 <img src="docs/assets/demo4_en.gif" width="840" alt="Day 1: a conversation auto-saves as a session note. Day 30: the assistant recalls the fact in 4ms with a citation.">
 </div>
 
-Every console-assistant conversation auto-saves as a dated session note in
-`chats/` - a plain Markdown file you can open, edit, or delete (that
-transparency is the undo button). A month and many conversations later, "내
-여동생 이름 뭐랬지?" comes back in ~ms with the source cited. The demo above
-replays real pipeline output. Two optional layers on top:
+The console's **묻기 Ask** screen streams cited answers, carries the subject
+of earlier turns into follow-ups (no LLM), and `/기억 …` saves a line as a
+note on the spot (`/검색 …` searches without answering). Unlike the 0.3.0
+assistant view, 0.4.0's Ask screen does **not** auto-save conversations to
+`chats/`. Conversations are kept by the memory proxy (`chats/proxy/`), the
+older assistant API (`POST /api/assistant/chat`), `lemory import-chats`, and
+the Claude Code session hook. What is kept is a plain Markdown file you can
+open, edit, or delete (that transparency is the undo button), and a month
+later "내 여동생 이름 뭐랬지?" comes back with the source cited. The demo
+above replays the 0.3.0 pipeline. Two optional layers on top:
 
 - **`lemory distill`** - an opt-in post-pass (on-device Gemma, zero keys)
   that writes per-conversation fact sheets into the vault with [[wikilink]]
@@ -408,10 +489,10 @@ it is searchable on the next query. The features below are for the notes
   above the superseded one that has more mentions; "3월에 읽던 책은?" still
   reaches history.
 
-Every write shows up in the dashboard's **AI 메모리 피드** with who wrote it
-and an undo button (moves the note to `<vault>/.trash`, Obsidian's own
-trash; human-authored notes are refused by construction). Every query shows
-up in **최근 질의** with its top sources. That's the middleware contract:
+Every write shows up in the console's **기억 › 활동 Activity** timeline with
+who wrote it and an undo button (moves the note to `<vault>/.trash`,
+Obsidian's own trash; human-authored notes are refused by construction).
+Reads show up there too, per client. That's the middleware contract:
 nothing passes through invisibly.
 
 <img src="docs/assets/demo-write_en.gif" alt="Claude saves a memory and it appears in the feed as a Markdown file, attributed to claude-desktop, with one-click undo" width="820">
@@ -431,35 +512,39 @@ script, nothing is mocked).
 
 ## The console
 
-`lemory serve` → `127.0.0.1:8377`. Not a second Obsidian, but a workspace over
-the *middleware*, with desktop-app manners at web-console cost: a token-based
-design system (light/dark), ⌘K palette, ⌘1–8 view jumps, a `?` shortcut
-overlay, and a bottom status bar (vault · counts · watcher · index age).
+`lemory up` or `lemory serve` → `http://127.0.0.1:8377/`. 0.4.0 rebuilt the
+console on Meta's Astryx design system (`@astryxdesign/*`, MIT). The built
+bundle ships inside the package, so there is nothing extra to install; the
+sources are in `web/`. ⌘K palette (find · go · act), ⌘J quick capture,
+`G` + letter go-to chords (`G T` for 오늘), Alt 1…8, `?` for the shortcut
+sheet; shortcuts keep working with the Korean IME on. A first-run flow
+shows live index progress.
 
-- **현황 Overview**: the timeline. AI memory feed (with undo), recent
-  queries and their sources, per-client usage (`claude-desktop` vs `cursor`
-  vs `cli`), index activity, which vector index is active
-- **지식 Knowledge**: a three-pane workspace (drag the gutters; widths are
-  remembered). Rows carry one-line content previews; the detail pane has a
-  sticky header, a clickable path breadcrumb, and a scroll-spy TOC on long
-  notes. And it *writes*: new note / rename / trash, a syntax-highlighted
-  editor with live preview, `[[wikilink]]` autocomplete, 1.5s autosave
-  (disk conflicts 409 instead of clobbering), and a frontmatter **property
-  inspector** (tags as chips, add/remove inline)
-- **기억 Memory**: the pyramid (persona · scenes · anchors · cases · skills)
-  plus typed recall
+- **오늘 Today**: today's daily note plus a zero-LLM briefing (open loops,
+  on this day, notes worth resurfacing, recent AI writes)
+- **받은함 Inbox**: quick captures, web clips and imported documents land
+  here; file them with folder / tag / link suggestions and duplicate
+  warnings, or discard them. KakaoTalk import lives here too
+- **노트 Notes**: folder navigation, read ⇄ edit (CodeMirror, `[[`
+  autocomplete), properties, backlinks and unlinked mentions, a local graph,
+  and the L0/L1/L2 view an agent gets
+- **묻기 Ask**: streaming cited answers, `/검색` and `/기억` commands, voice
+  input and read-aloud when `lemory[assistant]` is installed
+- **복습 Review**: pending AI writes, contradiction pairs, broken links and
+  spaced-recall cards, keyboard-driven
+- **기억 Memory**: fragment list, the pyramid, cases and skills, and
+  **활동 Activity** (what AI clients read and wrote, by day, per-client
+  counts, undo for AI writes)
 - **그래프 Graph**: the whole-vault interactive graph
-- **건강 Health**: pending approvals, contradiction pairs, drift, link
-  suggestions, triaged on one screen
-- **검색 Search**: hybrid/vector/BM25 playground with score bars and latency
-  readout; the idle state is a tutorial built from your own vault
-- **비서 Assistant**: streaming chat over the vault on an on-device model,
-  with citations
-- **설정 Settings**: retrieval knobs and model picks with live apply; the
-  timeline itself is a setting (`event_log`) and all of it stays in your
-  local SQLite file
+- **설정 Settings**: vault · model · search · connected AI · display (theme,
+  density) · about. API keys are never entered here; they come from the
+  environment or `~/.lemory/env`
 
-<img src="docs/assets/console-knowledge.png" alt="Knowledge tab: note detail, local graph, related notes" width="820">
+Old bookmarks (`#/overview`, `#/knowledge`, `#/search`, `#/assistant`,
+`#/health`) redirect to the new screens. The screenshot below is the 0.3.0
+console.
+
+<img src="docs/assets/console-knowledge.png" alt="Knowledge tab of the 0.3.0 console: note detail, local graph, related notes" width="820">
 
 ## Files vs rows: why this beats a memory API for personal knowledge
 
@@ -479,7 +564,7 @@ dashboard). The difference is what a "memory" *is*:
 
 <sub>¹ basic-memory is graph-navigation-first; it has no ranked retrieval to
 measure. All measured numbers from the same harness, same models, same
-corpus: [methodology](BENCHMARKS.md).</sub>
+corpus, measured through August 2026: [methodology](BENCHMARKS.md).</sub>
 
 Extraction-based memories (rows) are *summaries of* what you said: lossy at
 write time, unverifiable later. File-based memory retrieves the actual note,
@@ -620,6 +705,12 @@ $ lemory ask "3월에 읽던 책은?"                # asking about March reache
 $ lemory search "tag:회의록 folder:2026 예산"   # scoping operators, all modes
 $ lemory remember "VPN 갱신은 매년 3월, 담당 김하늘" --tags ops   # write from the CLI
 $ lemory import-chats conversations.json        # ChatGPT/Claude export → searchable notes
+$ lemory import kakao "카카오톡 대화.txt" --me 나  # KakaoTalk export → one note per day (re-import safe)
+$ lemory import file 계약서.hwpx                 # 한글 document → inbox note (.hwp needs lemory[hwp])
+$ lemory capture --url https://example.com/post  # a web page's article → inbox
+$ lemory today                                  # briefing: open loops, on this day, resurfaced notes
+$ lemory review --go                            # spaced recall, one card at a time
+$ lemory grep CUST-0088                         # exact match + line numbers → lemory read <path> --start N
 $ lemory connect ./my_source.py                 # connector SDK: any source → vault notes
 $ lemory agents install                         # AGENTS.md so ANY agent uses the vault as memory
 $ lemory graph --open                           # the whole vault as an interactive graph
@@ -687,9 +778,12 @@ moves (hybrid lexical+vector+recency fused with RRF, per-source result
 caps, LLM-free MCP primitives with the agent as orchestrator, thread
 distillation) are architecture Lemory already shipped and measured.
 
-Recent additions the gap analysis asked for: `lemory ask --deep` (LLM
-decomposes a hard question into sub-queries, retrieves each, merges the
-evidence; opt-in, one extra call); `lemory backup` / `restore` (index +
+Recent additions the gap analysis asked for: `lemory ask --deep` (since
+0.4.0 the answer model may request up to three more rounds of search /
+exact match / line reads / link following before it answers; opt-in, more
+LLM calls, answer quality not measured yet); `lemory grep` / `lemory read`
+(exact match over raw note text and line-range reads, `--json` for agents);
+`lemory backup` / `restore` (index +
 usage state; your notes are already your files); `index_docx = true` (stdlib
 Word text extraction); and the **mobile story**: `lemory serve --host 0.0.0.0`
 + `api_token` in lemory.toml → phone/tailnet clients authenticate with
@@ -703,12 +797,16 @@ multihop corpus, and REFUTED: verbatim title mentions alone fully recover
 takeaway is that Lemory's multihop already survives linkless vaults through
 mention links, and similarity edges are not relational bridges.
 
-REST on `lemory serve`: `GET /search` · `POST /ask` · `GET /context` ·
-`POST /memory` · `POST /append` · `POST /memory/trash` · `POST /index` ·
-`GET /status`, plus the dashboard API (`/api/events`, `/api/clients`,
-`/api/notes`, `/api/related`, ...). Identify your integration with the
+REST on `lemory serve`: `GET /search` · `POST /ask` (with `deep`) ·
+`GET /context` · `POST /memory` · `POST /append` · `POST /memory/trash` ·
+`POST /index` · `GET /status`, plus the console API (`/api/search`,
+`/api/grep`, `/api/read`, `POST /api/ask/stream`, `/api/today`,
+`/api/capture`, `/api/import/kakao`, `/api/import/file`, `/api/review`,
+`/api/events`, `/api/index/progress`, ...) and MCP at `/mcp`. Browser
+writes from a foreign `Origin` get 403 (extend with `allowed_origins`) and
+request bodies are size-capped. Identify your integration with the
 `X-Lemory-Client` header (or `lemory mcp --client <name>`) and it shows up
-attributed in the dashboard timeline.
+attributed in the console's activity timeline.
 
 Obsidian sidebar plugin (3-file copy install), PDF indexing
 (`pip install 'lemory[pdf]'`, `index_pdf = true`), every retrieval knob in
@@ -730,16 +828,42 @@ Obsidian sidebar plugin (3-file copy install), PDF indexing
                         1-hop graph expansion   ← multi-hop answers come from here
                                  │
                                  ▼
-              dated, cited context (~550 tokens) ─► LLM ─► answer [n]
+              dated, cited context ─► LLM ─► answer [n]
 
  save_memory ─► duplicate check ─► plain .md in your vault ─► searchable next question
 ```
 
-Search is local and LLM-free (~3-13 ms). One embedding call per query
-(cached), one generation call per `ask()`.
+Search is local and LLM-free: single- to low-double-digit milliseconds on
+small vaults, p50 about 75 to 105 ms on the 940-session vault of the
+December 2026 measurements. One embedding call per query (cached), one
+generation call per `ask()` (more with `--deep`). The answer context is
+sized to the answer model automatically: 20 chunks / 40,000 chars for a
+cloud model, 8 / 14,000 for a local one.
 
 ## Honesty section
 
+- **The December 2026 numbers are model-graded, dev-split and small-n.**
+  Haiku answered and Haiku graded, on the very questions the 0.4.0 defaults
+  were tuned on (EngramaBench excepted); the held-out splits are unspent.
+- **Work material (HERB) is weak**: 0.38 to 0.43, with the answerable types
+  averaging 0.26 to 0.31. Company and person questions need IDs joined to
+  names across artifacts, and Lemory does not do that join well yet.
+- **Temporal questions across topics** are the weakest conversational
+  family (0.67).
+- There is no public Korean long-term-memory QA benchmark, so there is no
+  external Korean leaderboard; our Korean answer numbers come from an
+  unofficial pooled setting of a machine-translated LongMemEval.
+- Multi-query (`multi_query`) and agentic search (an answering agent
+  calling search / grep / read itself) exist but are off by default: they
+  did not win on these sets, and agentic search costs extra model calls.
+  The product's `ask --deep` is a similar loop whose own quality has not
+  been measured yet. The Kiwi morpheme leg (`lemory[ko]`) is off because it
+  did not win either.
+- 0.4.0's test suite passed on Windows (864 passed, 3 skipped); Linux CI has
+  not run on this tree yet, and the clean-install rehearsal did not exercise
+  `lemory mcp` over stdio, daemon start/stop, or the `pdf` / `llama` /
+  `assistant` extras.
+- The items below are measurements from through August 2026 (v0.3.0 era).
 - Verbatim quote-the-document questions used to favor pure BM25 and we
   printed that for as long as it was true. It stopped being true in the
   2026-07 Korean retrieval round (KorQuAD table above); the git history
@@ -775,16 +899,21 @@ Search is local and LLM-free (~3-13 ms). One embedding call per query
 - [x] Link suggestions · [x] interactive graph export · [x] assistant skills
 - [x] PDF indexing (opt-in) · [x] ANN index for 1M-chunk vaults
 - [x] chat-export import (ChatGPT/Claude) · [x] KorMapleQA benchmark
-- [ ] image OCR / audio transcription (opt-in extras) · [ ] web clipper
+- [x] web clipper (`capture --url`) · [x] KakaoTalk and 한글 (HWP/HWPX) import
+- [x] today briefing · inbox · spaced review · [x] Claude answers · MCP over HTTP
+- [ ] image OCR / audio transcription (opt-in extras)
 - [ ] multi-vault profiles
 
 ## Contributing
 
-`uv venv && uv pip install -e ".[dev,mcp,local,pdf]" && pytest`: 344 tests, fully offline.
+`uv venv && uv pip install -e ".[dev,mcp,local,pdf]" && pytest`: about 860
+tests, fully offline. To work on the console: `npm install && npm run build`
+in `web/` (output goes to `src/lemory/interfaces/console/dist`).
 [CONTRIBUTING.md](CONTRIBUTING.md) · 한국어 이슈/PR 환영합니다.
 
 Local-first by design. The trust model, the localhost server's guards
-(CORS + Host-allowlist against DNS-rebinding), and how to report a
+(CORS + Host-allowlist against DNS-rebinding; since 0.4.0 also an Origin
+check on state-changing requests and request-body caps), and how to report a
 vulnerability are in [SECURITY.md](SECURITY.md).
 
 **[한국어 README](README.md)** · MIT

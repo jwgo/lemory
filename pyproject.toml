@@ -1,9 +1,9 @@
 [project]
 name = "lemory"
-version = "0.3.0"
+version = "0.4.0"
 description = "The local context database for AI agents, on real files: memory, knowledge, and skills unified as Markdown in your own vault (MCP read+write), with tiered L0/L1/L2 context loading, a memory pyramid, Korean-first hybrid retrieval, and reproducible benchmarks on a zero-service SQLite+numpy stack."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 keywords = [
     "obsidian", "mcp", "model-context-protocol", "memory", "ai-memory",
@@ -19,9 +19,9 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Text Processing :: Indexing",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Natural Language :: Korean",
@@ -42,8 +42,9 @@ dependencies = [
     # ONNX (prebuilt wheels for win/mac/linux, no compiler, no API key). Without
     # it a fresh install would fall back to lexical-only (BM25 + link graph).
     "fastembed>=0.3",
-    # config parsing on Python 3.10 (stdlib tomllib arrived in 3.11)
-    "tomli>=2; python_version<'3.11'",
+    # Claude answers (llm_provider "anthropic", picked automatically when an
+    # Anthropic key exists). Pure Python + prebuilt wheels: no compiler.
+    "anthropic>=2.17,<3",
 ]
 
 [project.urls]
@@ -56,7 +57,8 @@ Issues = "https://github.com/jwgo/lemory/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.23"]
-mcp = ["mcp>=1.0,<2"]
+# 1.30: structured tool output + TransportSecuritySettings (Streamable HTTP at /mcp)
+mcp = ["mcp>=1.30,<2"]
 local = []  # fastembed is now a base dependency; kept so `lemory[local]` still resolves
 # one llama.cpp engine powers all three local models — embeddings (Harrier),
 # reranker (Qwen3-Reranker), and answers (Gemma 4) — on Metal/CUDA/Vulkan/CPU.
@@ -64,9 +66,16 @@ llama = ["llama-cpp-python>=0.3", "huggingface-hub>=0.23"]
 # voice for the console assistant: on-device TTS + STT (the answer brain is llama)
 assistant = ["supertonic>=1.3", "faster-whisper>=1.1", "librosa>=0.10", "soundfile>=0.12", "huggingface-hub>=0.23"]
 pdf = ["pypdf>=4.0"]
+# HWP (한글 legacy binary) text extraction; pure Python, no compiler
+hwp = ["olefile>=0.46"]
+# Korean morpheme BM25 leg (cfg.morph_leg = "on"); prebuilt wheels, no compiler
+ko = ["kiwipiepy>=0.20"]
+# keyless ONNX cross-encoder reranker (fastembed TextCrossEncoder); fastembed
+# is already a base dep, this extra only pins a version that ships it
+reranker = ["fastembed>=0.5"]
 
 [project.scripts]
-lemory = "lemory.interfaces.cli:app"
+lemory = "lemory.interfaces.cli:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -74,13 +83,17 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/lemory"]
+# the console's built bundle (WEB's build output) ships even though `dist/`
+# is a common ignore pattern; its `web/` sources are not packaged
+artifacts = ["src/lemory/interfaces/console/dist/**"]
 
 # Keep the sdist lean: ship the package, docs, and tests — NOT the ~20MB
 # benchmark corpora, the Obsidian plugin's node_modules, or doc image assets.
 [tool.hatch.build.targets.sdist]
-only-include = ["src/lemory", "tests", "README.md", "README.ko.md",
+only-include = ["src/lemory", "tests", "README.md", "README.en.md",
                 "CHANGELOG.md", "LICENSE", "pyproject.toml",
                 "docs/GUIDE.md", "docs/GUIDE.ko.md", "BENCHMARKS.md"]
+artifacts = ["src/lemory/interfaces/console/dist/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

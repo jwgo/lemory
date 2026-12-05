@@ -26,6 +26,7 @@ scoping works from the CLI and the web search box via `type:` operators.
 """
 
 from __future__ import annotations
+from ..textio import read_text_any
 
 import re
 from datetime import datetime
@@ -149,7 +150,7 @@ def _revise_belief(engine, target, content: str, confidence: float | None,
     frontmatter, and the superseded statement appended to the `## 변천` trail
     (chronological, never overwritten — the same rule scenes follow)."""
     vault = engine.cfg.resolved_vault()
-    raw = target.read_text(encoding="utf-8", errors="replace")
+    raw = read_text_any(target)
     m = re.match(r"^---\n(.*?)\n---\n?(.*)$", raw, re.S)
     fm_block, body = (m.group(1), m.group(2)) if m else ("", raw)
 
@@ -195,7 +196,7 @@ def _revise_belief(engine, target, content: str, confidence: float | None,
 
     target.write_text(f"---\n{fm_block}\n---\n\n{content.strip()}\n\n{trail}\n",
                       encoding="utf-8")
-    rel = str(target.relative_to(vault))
+    rel = target.relative_to(vault).as_posix()
     engine.index(paths={rel})
     if engine.cfg.event_log:
         engine.store.log_event("memory", client=client, path=rel,
@@ -226,7 +227,7 @@ def set_anchor(engine, path: str, on: bool = True, client: str = "") -> str:
     if end == -1:
         # no frontmatter block — add one only when pinning
         if not on:
-            return str(target.relative_to(vault))
+            return target.relative_to(vault).as_posix()
         new = f"---\nanchor: true\n---\n\n{raw.lstrip()}"
     else:
         kept = [ln for ln in raw[3:end].split("\n")
@@ -242,7 +243,7 @@ def set_anchor(engine, path: str, on: bool = True, client: str = "") -> str:
             new = raw[end + 4:].lstrip("\n")
 
     target.write_text(new, encoding="utf-8")
-    rel = str(target.relative_to(vault))
+    rel = target.relative_to(vault).as_posix()
     engine.index(paths={rel})
     if engine.cfg.event_log:
         engine.store.log_event("append", client=client, path=rel,

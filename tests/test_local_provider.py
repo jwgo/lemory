@@ -52,7 +52,7 @@ def test_local_ask_raises_helpfully_without_llm(tmp_path, vault, monkeypatch):
     monkeypatch.setattr(
         LocalClient, "_embedder",
         lambda self: type("E", (), {"embed": staticmethod(
-            lambda texts: [np.ones(LOCAL_EMBED_DIM, dtype=np.float32) for _ in texts])})(),
+            lambda texts, **kw: [np.ones(LOCAL_EMBED_DIM, dtype=np.float32) for _ in texts])})(),
     )
     cfg = LemoryConfig(vault=vault, data_dir=tmp_path / "d", provider="local")
     eng = Engine(cfg, llm=client)

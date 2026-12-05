@@ -59,7 +59,7 @@ def test_git_autocommit_records_ai_write(engine):
     engine.index()
     path = save_memory(engine, "결제 재시도는 지수 백오프 3회", title="재시도", client="test-agent")
     log = subprocess.run(["git", "-C", str(vault), "log", "--oneline", "-1"],
-                         capture_output=True, text=True).stdout
+                         capture_output=True, text=True, encoding="utf-8").stdout
     assert "lemory: memory by test-agent" in log
     assert str(path) in log
 
