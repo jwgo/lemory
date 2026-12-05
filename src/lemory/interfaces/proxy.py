@@ -138,9 +138,17 @@ def mount_proxy(app, engine) -> None:
             body = await request.json()
         except Exception:
             raise HTTPException(400, "invalid JSON body")
-        engine.index()
+        # index sync + retrieval are blocking (SQLite, ONNX): run them on the
+        # threadpool so one proxied chat never stalls the server's event loop
+        from starlette.concurrency import run_in_threadpool
+
+        def _prepare():
+            if engine.index_progress().get("state") != "indexing":
+                engine.sync_if_idle()  # never stalls on the model or a running sync
+            return _inject(engine, body)
+
         original_msgs = list(body.get("messages") or [])
-        body = _inject(engine, body)
+        body = await run_in_threadpool(_prepare)
         base, key = _upstream()
         session = request.headers.get("x-lemory-session", "")
         headers = {"Authorization": f"Bearer {key}",

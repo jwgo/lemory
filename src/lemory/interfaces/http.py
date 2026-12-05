@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from importlib import resources
@@ -77,7 +78,62 @@ TUNABLE_FIELDS: dict[str, type] = {
     "git_autocommit": bool,
     "answer_n_ctx": int,
     "answer_gpu_layers": int,
+    # second brain (BRAIN 0.4)
+    "daily_folder": str,
+    "daily_format": str,
+    "inbox_folder": str,
+    # answer model + local model selection (0.4). Like `provider`, these are
+    # read when a client is built, so they take effect on the next start;
+    # API keys are never accepted here (env / ~/.lemory/env only).
+    "llm_provider": str,         # auto | anthropic | gemini | openai | local | none
+    "anthropic_llm_model": str,
+    "openai_base_url": str,      # Ollama / LM Studio / any OpenAI-compatible server
+    "local_embed_model": str,    # changing it needs a full re-index
+    "reranker": bool,
+    "reranker_backend": str,     # auto | llamacpp | onnx
+    # answer-context assembly (ANSWER-3 0.4): 0 = auto (cloud 20 / 40,000,
+    # local 8 / 14,000); entity cards = the one-hop ID/name → note join
+    "ask_k": int,
+    "ask_context_chars": int,
+    "entity_cards": bool,
+    "deep_rounds": int,
 }
+
+# state-changing methods the CSRF guard inspects
+_UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+# Vite dev server (the WEB console in development) + the Obsidian desktop app
+_DEV_ORIGINS = {"http://localhost:5173", "http://127.0.0.1:5173"}
+_APP_ORIGINS = {"app://obsidian.md", "capacitor://localhost",
+                "http://localhost", "http://127.0.0.1"}
+# streaming request-body caps per path prefix (longest prefix wins); routes
+# not listed are uncapped here (the proxy and MCP own their own limits)
+BODY_LIMITS: dict[str, int] = {
+    "/api/import/": 50 * 1024 * 1024,
+    "/api/assistant/stt": 25 * 1024 * 1024,
+    "/api/": 8 * 1024 * 1024,
+    "/memory": 8 * 1024 * 1024,
+    "/append": 8 * 1024 * 1024,
+}
+# console static files: extension → media type. Hardcoded on purpose: on
+# Windows `mimetypes` reads the registry and can answer text/plain for .js,
+# which makes browsers refuse Vite's module scripts.
+_MEDIA_TYPES = {
+    ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+    ".json": "application/json", ".map": "application/json",
+    ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml",
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".gif": "image/gif", ".webp": "image/webp", ".ico": "image/x-icon",
+    ".avif": "image/avif", ".woff": "font/woff", ".woff2": "font/woff2",
+    ".ttf": "font/ttf", ".otf": "font/otf", ".txt": "text/plain; charset=utf-8",
+    ".wasm": "application/wasm", ".xml": "application/xml",
+}
+_TOP_LEVEL_STATIC = {".svg", ".ico", ".png", ".jpg", ".jpeg", ".webp", ".gif",
+                     ".webmanifest", ".json", ".txt", ".woff", ".woff2", ".ttf",
+                     ".otf", ".js", ".css", ".map", ".xml", ".avif"}
+# Vite's content-hashed output names ("index-BxY12aZ3.js")
+_HASHED_NAME = re.compile(r"[-.][A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$")
+_IMMUTABLE = "public, max-age=31536000, immutable"
 
 def _version() -> str:
     try:
@@ -117,7 +173,8 @@ ACTIVITY_MAX = 60
 
 class AskBody(BaseModel):
     question: str
-    k: int = 8
+    k: int | None = None    # None = the provider-aware budget (cfg.ask_k, 0 = auto)
+    deep: bool = False      # multi-step evidence loop before answering
 
 
 class ChatBody(BaseModel):
@@ -203,8 +260,153 @@ def _client(request: "Request") -> str:
     return (request.headers.get("x-lemory-client") or "http").strip()[:40]
 
 
+def client_name(request: "Request") -> str:
+    """Public alias of the client-attribution helper (route modules use it;
+    importing an underscore name across modules is forbidden by the
+    architecture tests)."""
+    return _client(request)
+
+
+def console_dir() -> Path:
+    """THE console location. Everything static resolves through here, so
+    tests can point it at a temp dir (monkeypatch http.console_dir)."""
+    return Path(str(resources.files("lemory.interfaces").joinpath("console")))
+
+
 def _console_file(name: str) -> Path:
-    return Path(str(resources.files("lemory.interfaces").joinpath("console", name)))
+    return console_dir() / name
+
+
+def safe_static_file(base: Path, rel: str) -> Path | None:
+    """Resolve `rel` under `base` or return None. Rejects traversal segments,
+    backslashes, drive letters/colons, NULs and dotfiles before even touching
+    the filesystem, then re-checks containment after resolving."""
+    if not rel or "\\" in rel or ":" in rel or "\x00" in rel or rel.startswith("/"):
+        return None
+    parts = rel.split("/")
+    if any(p in ("", ".", "..") or p.startswith(".") for p in parts):
+        return None
+    try:
+        root = base.resolve()
+        target = (root / rel).resolve()
+    except (OSError, ValueError):
+        return None
+    if not target.is_relative_to(root) or not target.is_file():
+        return None
+    return target
+
+
+def _static_response(path: Path, immutable: bool):
+    media = _MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream")
+    return FileResponse(path, media_type=media,
+                        headers={"Cache-Control": _IMMUTABLE if immutable else "no-cache",
+                                 "X-Content-Type-Options": "nosniff"})
+
+
+def allowed_origin(origin: str, scheme: str, host: str, extra: set[str]) -> bool:
+    """CSRF verdict for a state-changing request that carries an Origin."""
+    o = (origin or "").strip().lower().rstrip("/")
+    if not o or o == "null":
+        return False
+    if host and o == f"{scheme}://{host}".lower():
+        return True
+    return o in _DEV_ORIGINS or o in _APP_ORIGINS or o in extra
+
+
+class CSRFGuard:
+    """Reject POST/PUT/PATCH/DELETE whose Origin is foreign (403). Requests
+    without an Origin header (CLI, scripts, MCP clients, curl) pass: browsers
+    always send Origin on cross-origin state-changing requests."""
+
+    def __init__(self, app, extra_origins: set[str]):
+        self.app = app
+        self.extra = {o.strip().lower().rstrip("/") for o in extra_origins if o.strip()}
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope.get("method", "GET").upper() in _UNSAFE_METHODS:
+            headers = {k.decode("latin-1").lower(): v.decode("latin-1")
+                       for k, v in scope.get("headers", [])}
+            origin = headers.get("origin")
+            if origin is not None and not allowed_origin(
+                    origin, scope.get("scheme", "http"), headers.get("host", ""), self.extra):
+                body = json.dumps({"detail": "다른 사이트에서 온 요청은 허용되지 않습니다 "
+                                             "(CSRF 보호 · allowed_origins 설정 참고)"},
+                                  ensure_ascii=False).encode("utf-8")
+                await send({"type": "http.response.start", "status": 403,
+                            "headers": [(b"content-type", b"application/json; charset=utf-8"),
+                                        (b"content-length", str(len(body)).encode())]})
+                await send({"type": "http.response.body", "body": body})
+                return
+        await self.app(scope, receive, send)
+
+
+def body_limit_for(path: str) -> int | None:
+    best = None
+    for prefix, limit in BODY_LIMITS.items():
+        if path.startswith(prefix) and (best is None or len(prefix) > len(best[0])):
+            best = (prefix, limit)
+    return best[1] if best else None
+
+
+class BodyLimit:
+    """Cap request bodies WHILE they stream in: a declared Content-Length over
+    the cap is refused before reading anything, and a chunked/lying body is
+    cut off the moment the running total passes the cap (413)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        limit = body_limit_for(scope.get("path", ""))
+        if limit is None:
+            return await self.app(scope, receive, send)
+        from starlette.exceptions import HTTPException as _HTTPExc
+
+        mb = limit // (1024 * 1024)
+        msg = f"요청 본문이 너무 큽니다 (최대 {mb}MB)"
+        for k, v in scope.get("headers", []):
+            if k.lower() == b"content-length":
+                try:
+                    if int(v) > limit:
+                        return await _send_json(send, 413, {"detail": msg})
+                except ValueError:
+                    return await _send_json(send, 400, {"detail": "잘못된 Content-Length"})
+        seen = 0
+        started = False
+
+        async def limited_receive():
+            nonlocal seen
+            message = await receive()
+            if message["type"] == "http.request":
+                seen += len(message.get("body", b""))
+                if seen > limit:
+                    # an HTTPException so FastAPI's body parsing re-raises it
+                    # as-is (→ 413) instead of wrapping it into a 400
+                    raise _HTTPExc(413, msg)
+            return message
+
+        async def tracking_send(message):
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracking_send)
+        except _HTTPExc as e:
+            if e.status_code != 413 or started:
+                raise
+            await _send_json(send, 413, {"detail": msg})
+
+
+async def _send_json(send, status: int, obj: dict) -> None:
+    body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    await send({"type": "http.response.start", "status": status,
+                "headers": [(b"content-type", b"application/json; charset=utf-8"),
+                            (b"content-length", str(len(body)).encode())]})
+    await send({"type": "http.response.body", "body": body})
 
 
 def _log_activity(engine: Engine, kind: str, rep) -> None:
@@ -226,17 +428,41 @@ def _log_activity(engine: Engine, kind: str, rep) -> None:
 
 
 
-def build_app(engine: Engine, watch: bool = True) -> FastAPI:
+def build_app(engine: Engine, watch: bool = True,
+              background_index: bool | None = None) -> FastAPI:
+    """`background_index` (default: same as `watch`, i.e. on for `lemory
+    serve`) makes the server answer immediately while the first index runs
+    in a background thread, observable at GET /api/index/progress. With it
+    off (tests, embedding), startup indexes synchronously as before."""
     state = {"watcher_alive": False, "started_at": time.time()}
+    bg = watch if background_index is None else background_index
 
     from contextlib import asynccontextmanager
 
+    def _startup_index():
+        try:
+            # searchable at once (lexical); vectors are back-filled once a
+            # still-downloading model is ready · an offline machine must not
+            # hold startup for the model wait (minutes)
+            rep = engine.index_tracked(embed_wait=0)
+            _log_activity(engine, "startup", rep)
+        except Exception:
+            # never fatal: the server keeps answering (partial data) and the
+            # progress endpoint reports the error
+            log.exception("startup index failed")
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        rep = engine.index()
-        _log_activity(engine, "startup", rep)
-        if watch:
+        if not bg:
+            _startup_index()
+        else:
+            engine.index_announce()
+        if watch or bg:
             def _watch():
+                if bg:
+                    _startup_index()
+                if not watch:
+                    return
                 state["watcher_alive"] = True
                 try:
                     engine.watch(on_sync=lambda r: _log_activity(engine, "watch", r)
@@ -280,6 +506,11 @@ def build_app(engine: Engine, watch: bool = True) -> FastAPI:
         state["shutdown"] = True
 
     app = FastAPI(title="Lemory", version=_version(), lifespan=lifespan)
+    # Streaming request-body caps. Registered FIRST so it is the innermost
+    # user middleware: the 413 raised from `receive` then travels the route's
+    # own call stack into Starlette's exception handler, instead of crossing
+    # the BaseHTTPMiddleware task group of the host guard below.
+    app.add_middleware(BodyLimit)
 
     # DNS-rebinding defense. This server has no auth and exposes write/delete
     # endpoints (/memory, /append, /memory/trash, /index). It binds 127.0.0.1,
@@ -320,20 +551,53 @@ def build_app(engine: Engine, watch: bool = True) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    # CSRF: a foreign-Origin POST/PUT/PATCH/DELETE never reaches a handler.
+    # (The streaming body cap is registered first, i.e. innermost · see above.)
+    app.add_middleware(CSRFGuard, extra_origins=set(
+        getattr(engine.cfg, "allowed_origins", None) or []))
 
     # ------------------------------------------------------------ console UI
+    # The built SPA (console/dist, owned by the WEB build) wins; the legacy
+    # single-file console keeps working while dist/ doesn't exist.
     @app.get("/", include_in_schema=False)
     def home():
-        return HTMLResponse(_console_file("index.html").read_text(encoding="utf-8"))
+        d = console_dir()
+        for idx in (d / "dist" / "index.html", d / "index.html"):
+            if idx.is_file():
+                return _static_response(idx, immutable=False)
+        raise HTTPException(404, "콘솔 파일이 없습니다")
 
-    @app.get("/assets/{name}", include_in_schema=False)
-    def assets(name: str):
-        if name not in ("app.css", "app.js"):
-            raise HTTPException(404)
-        media = "text/css" if name.endswith(".css") else "text/javascript"
-        return FileResponse(_console_file(name), media_type=media)
+    @app.get("/assets/{path:path}", include_in_schema=False)
+    def assets(path: str):
+        d = console_dir()
+        f = safe_static_file(d / "dist" / "assets", path)
+        if f is not None:
+            return _static_response(f, immutable=bool(_HASHED_NAME.search(f.name)))
+        if path in ("app.css", "app.js"):
+            legacy = safe_static_file(d, path)
+            if legacy is not None:
+                return _static_response(legacy, immutable=False)
+        raise HTTPException(404, "not found")
 
     # ------------------------------------------------------------ public API
+    def _refresh():
+        """Freshness top-up for read handlers · skipped while the tracked
+        (first-run / full) index runs, so reads answer instead of waiting
+        minutes on the index lock. Never waits on a downloading/unavailable
+        embedding model (vectors are back-filled once it loads)."""
+        if engine.index_progress().get("state") == "indexing":
+            return
+        idle = getattr(engine, "sync_if_idle", None)
+        if callable(idle):
+            # never waits: a sync already running (watcher, CLI) is fresh enough
+            idle()
+            return
+        engine.index(embed_wait=0)
+
+    @app.get("/api/index/progress")
+    def index_progress():
+        return engine.index_progress()
+
     @app.get("/status")
     def status():
         return engine.status()
@@ -348,6 +612,10 @@ def build_app(engine: Engine, watch: bool = True) -> FastAPI:
         return {
             "ok": True,
             "pid": _os.getpid(),   # lets `daemon start` verify the port answers as OUR process
+            # on Windows a venv's Scripts\python.exe is a launcher that runs the
+            # real interpreter as a CHILD: Popen sees the launcher's pid, so the
+            # daemon must also accept a responder whose parent is its process
+            "ppid": _os.getppid(),
             "version": _version(),
             "build_commit": _build_commit(),
             "services": {
@@ -363,7 +631,8 @@ def build_app(engine: Engine, watch: bool = True) -> FastAPI:
 
     @app.post("/index")
     def index(body: IndexBody):
-        rep = engine.index(full=body.full)
+        # blocking shape kept, but never on a model download (offline = hang)
+        rep = engine.index_tracked(full=body.full, embed_wait=0)
         _log_activity(engine, "manual", rep)
         return {
             "added": rep.added, "updated": rep.updated, "removed": rep.removed,
@@ -394,11 +663,17 @@ def build_app(engine: Engine, watch: bool = True) -> FastAPI:
 
     @app.post("/ask")
     def ask(request: Request, body: AskBody):
-        ans = engine.ask(body.question, k=body.k, record=True, client=_client(request))
-        return {
+        k = max(1, min(int(body.k), 50)) if body.k else None
+        ans = engine.ask(body.question, k=k, record=True, client=_client(request),
+                         deep=body.deep)
+        out = {
             "answer": ans.text,
             "sources": [_hit_json(h, text=True) for h in ans.sources],
         }
+        if body.deep:
+            out["steps"] = ans.steps
+            out["outcome"] = ans.outcome
+        return out
 
     # ------------------------------------------------- assistant (console chat)
     @app.get("/api/assistant/status")
@@ -588,7 +863,7 @@ def build_app(engine: Engine, watch: bool = True) -> FastAPI:
     def api_recall(q: str = "", type: str = "", case: str = "", topic: str = "",
                    status: str = "", since_days: int = 0, k: int = 8):
         """Scoped fragment recall, ranked by the hybrid retriever."""
-        engine.index()
+        _refresh()
         return {"results": engine.recall(query=q, type=type, case=case,
                                          topic=topic, status=status,
                                          since_days=since_days, k=k)}
@@ -596,14 +871,14 @@ def build_app(engine: Engine, watch: bool = True) -> FastAPI:
     @app.get("/api/cases")
     def api_cases(limit: int = 20):
         """Work threads, most recently touched first, with unresolved counts."""
-        engine.index()
+        _refresh()
         return {"cases": engine.open_cases(limit=limit)}
 
     @app.get("/api/case")
     def api_case(case: str):
         """One work thread, reconstructed: next steps, unresolved items,
         decisions, timeline."""
-        engine.index()
+        _refresh()
         try:
             return engine.resume_case(case)
         except ValueError as e:
@@ -622,7 +897,7 @@ def build_app(engine: Engine, watch: bool = True) -> FastAPI:
     @app.get("/api/anchors")
     def api_anchors(limit: int = 12):
         """The pinned core memory set."""
-        engine.index()
+        _refresh()
         return {"anchors": engine.anchors(limit=limit)}
 
     # ---- memory pyramid (L2 scenes + L3 persona) ------------------------
@@ -630,7 +905,7 @@ def build_app(engine: Engine, watch: bool = True) -> FastAPI:
     @app.get("/api/persona")
     def api_persona():
         """The L3 persona note: body + whether it exists."""
-        engine.index()
+        _refresh()
         body = engine.persona(max_chars=4000)
         return {"path": engine.cfg.persona_note, "body": body,
                 "exists": bool(body)}
@@ -638,7 +913,7 @@ def build_app(engine: Engine, watch: bool = True) -> FastAPI:
     @app.get("/api/scenes")
     def api_scenes(limit: int = 24):
         """The L2 scene map, hottest first."""
-        engine.index()
+        _refresh()
         return {"scenes": engine.scene_map(limit=limit)}
 
     @app.post("/memory/consolidate")
@@ -646,7 +921,7 @@ def build_app(engine: Engine, watch: bool = True) -> FastAPI:
         """Run one pyramid promotion pass (L1 atoms → scenes → persona).
         Incremental; returns what happened. Uses the LLM when available,
         deterministic fallback otherwise."""
-        engine.index()
+        _refresh()
         try:
             rep = engine.consolidate()
         except Exception as e:
@@ -659,14 +934,14 @@ def build_app(engine: Engine, watch: bool = True) -> FastAPI:
     @app.get("/api/skills")
     def api_skills():
         """Reusable skill notes extracted from finished work threads."""
-        engine.index()
+        _refresh()
         return {"skills": engine.skills()}
 
     @app.post("/memory/skills-extract")
     def memory_skills_extract(request: Request):
         """Run the skill gate over finished cases; writes 스킬/*.md for the
         few that pass. Empty result is the normal outcome."""
-        engine.index()
+        _refresh()
         try:
             written = engine.extract_skills()
         except Exception as e:
@@ -760,6 +1035,8 @@ def build_app(engine: Engine, watch: bool = True) -> FastAPI:
             "est_seconds": round(p.est_seconds, 1), "eta": p.human_eta(),
             "rate_chunks_per_s": round(p.rate_chunks_per_s, 1),
             "rate_measured": p.rate_measured,
+            # an index run holds the lock: the plan is a placeholder, ask again
+            "busy": bool(getattr(p, "busy", False)),
         }
 
     @app.get("/api/notes")
@@ -771,6 +1048,18 @@ def build_app(engine: Engine, watch: bool = True) -> FastAPI:
         d = engine.store.doc_detail(path)
         if d is None:
             raise HTTPException(404, f"note not found: {path}")
+        d = dict(d)
+        # recall-queue membership, so the note view can show the 복습 toggle
+        # state without a second request
+        state = {"tracked": False, "due": None}
+        fn = getattr(engine, "review_state", None)
+        if callable(fn):
+            try:
+                state = fn(path)
+            except Exception:
+                pass
+        d["tracked"] = bool(state.get("tracked"))
+        d["due"] = state.get("due") if d["tracked"] else None
         return d
 
     @app.get("/api/raw")
@@ -863,7 +1152,7 @@ def build_app(engine: Engine, watch: bool = True) -> FastAPI:
         served for the console's 그래프 view."""
         from .graph_html import render_graph_html
 
-        engine.index()
+        _refresh()
         return HTMLResponse(render_graph_html(engine))
 
     @app.get("/api/conflicts")
@@ -910,6 +1199,8 @@ def build_app(engine: Engine, watch: bool = True) -> FastAPI:
             if key not in TUNABLE_FIELDS:
                 raise HTTPException(400, f"not a tunable setting: {key}")
             typ = TUNABLE_FIELDS[key]
+            if key in ("ask_k", "ask_context_chars") and str(value).strip().lower() == "auto":
+                value = 0
             try:
                 if typ is bool:
                     coerced = value if isinstance(value, bool) else str(value).lower() in ("1", "true", "on")
@@ -925,6 +1216,49 @@ def build_app(engine: Engine, watch: bool = True) -> FastAPI:
                 raise HTTPException(400, "context_style must be 'full' or 'compact'")
             if key == "context_order" and coerced not in ("curriculum", "rank"):
                 raise HTTPException(400, "context_order must be 'curriculum' or 'rank'")
+            if key == "llm_provider":
+                coerced = coerced.strip().lower()
+                if coerced not in ("auto", "anthropic", "gemini", "openai", "local", "none"):
+                    raise HTTPException(
+                        400, "llm_provider: auto·anthropic·gemini·openai·local·none 중 하나여야 합니다")
+            if key == "reranker_backend":
+                coerced = coerced.strip().lower()
+                if coerced not in ("auto", "llamacpp", "onnx"):
+                    raise HTTPException(
+                        400, "reranker_backend: auto·llamacpp·onnx 중 하나여야 합니다")
+            if key == "openai_base_url":
+                coerced = coerced.strip().rstrip("/")
+                if coerced:
+                    from urllib.parse import urlsplit
+                    u = urlsplit(coerced)
+                    if u.scheme not in ("http", "https") or not u.hostname or u.username:
+                        raise HTTPException(
+                            400, "openai_base_url: http(s):// 로 시작하는 서버 주소여야 합니다 "
+                                 "(예: http://127.0.0.1:11434/v1)")
+            if key in ("anthropic_llm_model", "local_embed_model"):
+                coerced = coerced.strip()
+                if not coerced or len(coerced) > 200 or any(c.isspace() for c in coerced):
+                    raise HTTPException(400, f"{key}: 모델 이름이 올바르지 않습니다")
+            if key in ("daily_folder", "inbox_folder"):
+                coerced = coerced.strip().strip("/")
+                if not coerced or ".." in coerced.replace("\\", "/").split("/") \
+                        or ":" in coerced or coerced.startswith((".", "/", "\\")):
+                    raise HTTPException(400, f"{key}: 볼트 안의 폴더 이름이어야 합니다")
+            if key == "ask_k" and not 0 <= coerced <= 50:
+                raise HTTPException(400, "ask_k: 0(자동) 또는 1~50 사이 숫자여야 합니다")
+            if key == "ask_context_chars" and not (coerced == 0 or 2000 <= coerced <= 200000):
+                raise HTTPException(
+                    400, "ask_context_chars: 0(자동) 또는 2000~200000 사이 숫자여야 합니다")
+            if key == "deep_rounds" and not 0 <= coerced <= 6:
+                raise HTTPException(400, "deep_rounds: 0~6 사이 숫자여야 합니다")
+            if key == "daily_format":
+                from datetime import date as _date
+                try:
+                    probe = _date(2026, 12, 4).strftime(coerced)
+                except (ValueError, TypeError):
+                    raise HTTPException(400, "daily_format: 올바른 strftime 형식이 아닙니다")
+                if not coerced.strip() or not probe.strip() or ".." in probe:
+                    raise HTTPException(400, "daily_format: 빈 이름이 됩니다")
             setattr(engine.cfg, key, coerced)
             changed[key] = coerced
         if changed:
@@ -936,6 +1270,28 @@ def build_app(engine: Engine, watch: bool = True) -> FastAPI:
     from .proxy import mount_proxy
 
     mount_proxy(app, engine)
+
+    # Route groups that live in their own modules (same rule as everything
+    # above: parse → Engine facade verb → serialize). `state` is the shared
+    # lifespan dict (watcher_alive, started_at).
+    from .routes_brain import register as register_brain
+    from .routes_search import register as register_search
+
+    register_search(app, engine, state)
+    register_brain(app, engine, state)
+
+    # top-level files of the built console (favicon.svg, manifest, robots…).
+    # Registered LAST and single-segment + extension-whitelisted, so it can
+    # never shadow an API route.
+    @app.get("/{name}", include_in_schema=False)
+    def console_top_file(name: str):
+        ext = Path(name).suffix.lower()
+        if ext not in _TOP_LEVEL_STATIC or name.lower() == "index.html":
+            raise HTTPException(404, "not found")
+        f = safe_static_file(console_dir() / "dist", name)
+        if f is None:
+            raise HTTPException(404, "not found")
+        return _static_response(f, immutable=bool(_HASHED_NAME.search(f.name)))
 
     return app
 

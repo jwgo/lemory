@@ -19,6 +19,12 @@ def _isolate_global_env(tmp_path, monkeypatch):
     import lemory.config as config_mod
 
     monkeypatch.setattr(config_mod, "GLOBAL_ENV_FILE", tmp_path / "no-global-env")
+    # ...nor an answer-model key exported in the developer's shell: a real
+    # ANTHROPIC_API_KEY flips the auto LLM provider and three tests with it.
+    # (Gemini/OpenAI keys also pick the embed provider; tests that need one
+    # set it themselves.)
+    for var in ("ANTHROPIC_API_KEY", "LEMORY_ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
 
 
 @pytest.fixture(autouse=True)

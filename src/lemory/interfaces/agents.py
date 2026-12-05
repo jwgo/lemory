@@ -20,6 +20,7 @@ a vault should teach ANY agent how to use it, not just Claude. Three pieces:
 """
 
 from __future__ import annotations
+from ..textio import read_text_any
 
 import shutil
 from dataclasses import dataclass
@@ -34,6 +35,13 @@ This folder is a Markdown vault indexed by **Lemory** (the local context
 database for AI agents · real files, no virtual layer). Treat it as the
 user's long-term memory, knowledge, and skills.
 
+## What this memory is for
+
+It holds what the user knows and has decided: notes, meetings, chats,
+people, customers, projects, past work. When an answer could depend on
+any of that, look here BEFORE answering from general knowledge, and say so
+when the notes do not contain it instead of guessing.
+
 ## Read before answering
 
 - Boot cheap, drill deliberately (tiered loading):
@@ -43,14 +51,23 @@ user's long-term memory, knowledge, and skills.
     before spending tokens on content.
   - `read_note(path, level="abstract")` to judge relevance,
     `level="overview"` to plan, `level="full"` only when you need the text.
-- Search when a question could depend on the user's notes, decisions,
-  people, or past work:
-  - MCP (preferred, server name `lemory`): `search_notes`, `ask_notes`,
-    `recent_notes`, `related_notes`
-  - CLI fallback: `lemory search "question as-is" --vault "{vault}"`
-- Natural questions, keywords, Korean, and typos all work. Scope with
-  `tag:x folder:y`, time windows with `after:2026-07 before:2026-08`.
-  Results are ranked · the top 3 usually suffice.
+- Pick the tool by what you know (MCP server name `lemory`):
+  - **search_notes** · you know what it is ABOUT (natural words, Korean,
+    typos are fine). Ranked; the top few usually suffice.
+  - **grep_notes** · you know an EXACT string: an ID (CUST-0088), a name, a
+    number, a quoted phrase. Returns every matching line with its line
+    number. If search_notes missed something you can name, grep it.
+  - **read_note** · read around a hit: `offset = line - 1`, `limit = 40`.
+  - Typical loop: search → spot an ID/name → grep it → read the lines.
+    An ID in one note is usually explained in the note titled with it.
+  - `ask_notes` answers with citations (`deep=true` for multi-part
+    questions); `recent_notes`, `related_notes` for browsing.
+  - CLI fallback: `lemory search "question as-is" --vault "{vault}"`,
+    `lemory grep "CUST-0088" --vault "{vault}"`,
+    `lemory read "folder/note.md" --start 40 --end 80 --vault "{vault}"`
+    (add `--json` for machine-readable output).
+- Scope search with `tag:x folder:y`, time windows with
+  `after:2026-07 before:2026-08`; grep with `--folder` / `folder=`.
 - Cite note titles as [[wikilinks]] when you use them.
 
 ## Write what's worth remembering
@@ -115,7 +132,7 @@ def guidance_status(vault: Path) -> dict[str, str]:
             out[name] = "missing"
             continue
         try:
-            text = p.read_text(encoding="utf-8", errors="replace")
+            text = read_text_any(p)
         except OSError:
             out[name] = "broken"
             continue
@@ -141,7 +158,7 @@ def install_guidance(vault: Path, refresh: bool = False) -> dict[str, str]:
             continue
         content = _render(name, vault)
         if st == "managed":
-            if refresh and target.read_text(encoding="utf-8", errors="replace") != content:
+            if refresh and read_text_any(target) != content:
                 target.write_text(content, encoding="utf-8")
                 actions[name] = "refreshed"
             else:

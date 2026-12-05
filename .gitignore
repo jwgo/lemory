@@ -12,6 +12,11 @@ dist/
 build/
 .pytest_cache/
 
+# the console's production build ships inside the wheel (built from web/);
+# hatchling follows .gitignore, so it has to be un-ignored to be packaged
+!src/lemory/interfaces/console/dist/
+web/node_modules/
+
 # lemory runtime data
 .lemory/
 *.lemory.db

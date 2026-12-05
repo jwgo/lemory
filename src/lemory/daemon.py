@@ -17,6 +17,7 @@ up rather than trusted.
 """
 
 from __future__ import annotations
+from .textio import read_text_any
 
 import json
 import os
@@ -32,18 +33,52 @@ def _paths(data_dir: Path) -> tuple[Path, Path, Path]:
     return data_dir / "daemon.pid", data_dir / "daemon.log", data_dir / "daemon.json"
 
 
+_WINDOWS = os.name == "nt"
+
+
+def _pid_alive_windows(pid: int) -> bool:
+    """Windows has no signal 0: `os.kill(pid, 0)` there is TerminateProcess,
+    so a liveness *probe* would kill the daemon it is asking about. Ask the
+    kernel instead · a process whose handle still opens but has an exit code
+    (a just-terminated child the parent hasn't reaped) counts as dead."""
+    import ctypes
+    from ctypes import wintypes
+
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    STILL_ACTIVE = 259
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    k32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return False
+    try:
+        code = wintypes.DWORD()
+        if not k32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return False
+        return code.value == STILL_ACTIVE
+    finally:
+        k32.CloseHandle(handle)
+
+
 def _pid_alive(pid: int) -> bool:
     """Is this pid a live process we may signal? (kill 0 probes without
     sending). EPERM would mean "alive but not ours" · treat as not-ours-dead
     since we only ever manage daemons we spawned as the same user."""
-    if pid <= 0:
+    if pid <= 0 or pid > 0x7FFFFFFF:
         return False
+    if _WINDOWS:
+        return _pid_alive_windows(pid)
     try:
         os.kill(pid, 0)
         return True
     except ProcessLookupError:
         return False
     except PermissionError:
+        return False
+    except OverflowError:
         return False
 
 
@@ -62,16 +97,16 @@ def read_status(data_dir: Path, probe: bool = True) -> DaemonStatus:
     if not pidfile.is_file():
         return DaemonStatus(running=False)
     try:
-        pid = int(pidfile.read_text().strip())
-    except ValueError:
+        pid = int(pidfile.read_text(encoding="utf-8", errors="replace").strip())
+    except (ValueError, OSError):
         return DaemonStatus(running=False, stale_pidfile=True)
     if not _pid_alive(pid):
         return DaemonStatus(running=False, pid=pid, stale_pidfile=True)
     meta: dict = {}
     if metafile.is_file():
         try:
-            meta = json.loads(metafile.read_text())
-        except json.JSONDecodeError:
+            meta = json.loads(metafile.read_text(encoding="utf-8", errors="replace"))
+        except (json.JSONDecodeError, OSError):
             pass
     st = DaemonStatus(running=True, pid=pid, port=meta.get("port"),
                       started_at=meta.get("started_at"))
@@ -80,18 +115,24 @@ def read_status(data_dir: Path, probe: bool = True) -> DaemonStatus:
     return st
 
 
-def _probe_pid(port: int, timeout: float = 2.0) -> "int | None":
-    """The pid the /health responder reports, or None when unreachable.
-    Lets start() distinguish 'our server came up' from 'a stranger already
-    owns this port' · found live: a stale daemon on the port made start()
-    report success while the new process had died on bind."""
+def _probe_pid(port: int, timeout: float = 2.0) -> "tuple[int, int] | None":
+    """(pid, parent pid) the /health responder reports, or None when
+    unreachable. Lets start() distinguish 'our server came up' from 'a
+    stranger already owns this port' · found live: a stale daemon on the port
+    made start() report success while the new process had died on bind.
+
+    The parent pid matters on Windows: a venv's Scripts\\python.exe is a
+    launcher that runs the real interpreter as a child, so the pid Popen
+    gave us is the responder's *parent* · found live: every `daemon start`
+    from a venv/uv/pipx install was rejected as a stranger."""
     import json as _json
     import urllib.request
 
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(f"http://127.0.0.1:{port}/health", timeout=timeout) as r:
-            return int(_json.loads(r.read().decode()).get("pid", -1))
+            body = _json.loads(r.read().decode())
+        return int(body.get("pid", -1)), int(body.get("ppid", -1))
     except Exception:
         return None
 
@@ -137,13 +178,19 @@ def start(data_dir: Path, vault: Path | None, port: int = 8377,
         cmd += ["--vault", str(vault)]
     with open(logfile, "ab") as lf:
         lf.write(f"\n--- daemon start {time.strftime('%F %T')} ---\n".encode())
-        proc = subprocess.Popen(
-            cmd, stdout=lf, stderr=lf, stdin=subprocess.DEVNULL,
-            start_new_session=True,  # survives the CLI's terminal closing
+        # detach so the server survives the CLI's terminal closing: a new
+        # session on POSIX; on Windows a new process group with no console
+        # (start_new_session is a no-op there and Ctrl+C would still reach it)
+        detach: dict = (
+            {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+            if _WINDOWS else {"start_new_session": True}
         )
-    pidfile.write_text(str(proc.pid))
+        proc = subprocess.Popen(
+            cmd, stdout=lf, stderr=lf, stdin=subprocess.DEVNULL, **detach,
+        )
+    pidfile.write_text(str(proc.pid), encoding="utf-8")
     metafile.write_text(json.dumps(
-        {"port": port, "started_at": time.time(), "vault": str(vault or "")}))
+        {"port": port, "started_at": time.time(), "vault": str(vault or "")}), encoding="utf-8")
 
     deadline = time.time() + wait_seconds
     while time.time() < deadline:
@@ -152,9 +199,10 @@ def start(data_dir: Path, vault: Path | None, port: int = 8377,
             clean_stale(data_dir)
             raise RuntimeError(
                 f"server exited during startup (code {proc.returncode}).\n{tail}")
-        got = _probe_pid(port)
-        if got is not None:
-            if got != proc.pid:
+        probed = _probe_pid(port)
+        if probed is not None:
+            got, got_parent = probed
+            if proc.pid not in (got, got_parent):
                 # someone else answers on this port · our process is (or will
                 # be) dead on bind. Fail loudly instead of adopting a stranger.
                 try:
@@ -183,21 +231,30 @@ def stop(data_dir: Path, wait_seconds: float = 15.0) -> bool:
             clean_stale(data_dir)
         return False
     assert st.pid is not None
-    os.kill(st.pid, signal.SIGTERM)
+    # On Windows SIGTERM is TerminateProcess (there is no graceful signal for
+    # a console-less process and no SIGKILL to escalate to) · the WAL journal
+    # is what makes an abrupt stop safe on either OS.
+    try:
+        os.kill(st.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass  # raced with its own exit
     deadline = time.time() + wait_seconds
     while time.time() < deadline:
         if not _pid_alive(st.pid):
             clean_stale(data_dir)
             return True
         time.sleep(0.3)
-    os.kill(st.pid, signal.SIGKILL)  # last resort · WAL keeps the DB safe
+    try:  # last resort · WAL keeps the DB safe
+        os.kill(st.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
     clean_stale(data_dir)
     return True
 
 
 def _tail(logfile: Path, n: int) -> str:
     try:
-        lines = logfile.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = read_text_any(logfile).splitlines()
         return "\n".join(lines[-n:])
     except OSError:
         return "(no log)"

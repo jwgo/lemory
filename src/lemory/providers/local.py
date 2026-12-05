@@ -40,6 +40,7 @@ _FALLBACK_EMBED_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L1
 _TASK_PREFIX = {"RETRIEVAL_DOCUMENT": "passage: ", "RETRIEVAL_QUERY": "query: "}
 
 _REGISTERED: set = set()
+_EMBED_BATCH = 32
 
 # ONE ONNX session per model per process, shared by every provider instance.
 # An Engine is cheap to create and callers (server per-request engines, batch
@@ -51,20 +52,48 @@ _SHARED_MODELS: dict = {}
 _SHARED_MODELS_LOCK = threading.Lock()
 
 
+# Korean embedders fastembed has no built-in entry for, all torch-free ONNX:
+# config name -> (ONNX repo, model file, pooling, dim). Switching
+# `local_embed_model` changes the embed signature, so the vault re-embeds
+# safely (never mixes dimensions).
+#   quality tier: KURE-v1 (Korea Univ., bge-m3 base, 1024d) as rokrokss's int8
+#   export (721 MB; CLS pooling + L2 per the export's card).
+CUSTOM_MODELS: dict[str, tuple[str, str, str, int]] = {
+    DEFAULT_EMBED_MODEL: (_ONNX_SOURCE, "onnx/model.onnx", "mean", LOCAL_EMBED_DIM),
+    "nlpai-lab/KURE-v1": ("rokrokss/KURE-v1-onnx", "onnx/model_quantized.onnx", "cls", 1024),
+}
+
+
+def local_embed_dim(model: str) -> int:
+    """Output dimension of a fastembed-backed local model (custom table, then
+    fastembed's own registry; 384 if unknown, the historical default)."""
+    if model in CUSTOM_MODELS:
+        return CUSTOM_MODELS[model][3]
+    try:
+        from fastembed import TextEmbedding
+
+        for m in TextEmbedding.list_supported_models():
+            if m.get("model") == model:
+                return int(m["dim"])
+    except Exception:
+        pass
+    return LOCAL_EMBED_DIM
+
+
 def _register_custom(model: str) -> None:
     """Register models fastembed doesn't ship in its built-in registry (our
-    Korean e5) so `TextEmbedding(model_name=...)` can load them. Idempotent."""
-    if model != DEFAULT_EMBED_MODEL or model in _REGISTERED:
+    Korean e5, KURE) so `TextEmbedding(model_name=...)` can load them. Idempotent."""
+    if model not in CUSTOM_MODELS or model in _REGISTERED:
         return
     _REGISTERED.add(model)
+    repo, file, pooling, dim = CUSTOM_MODELS[model]
     try:
         from fastembed import TextEmbedding
         from fastembed.common.model_description import ModelSource, PoolingType
 
         TextEmbedding.add_custom_model(
-            model=model, pooling=PoolingType.MEAN, normalization=True,
-            sources=ModelSource(hf=_ONNX_SOURCE), dim=LOCAL_EMBED_DIM,
-            model_file="onnx/model.onnx")
+            model=model, pooling=PoolingType.CLS if pooling == "cls" else PoolingType.MEAN,
+            normalization=True, sources=ModelSource(hf=repo), dim=dim, model_file=file)
     except Exception:
         pass  # already registered in this process, or fastembed too old
 
@@ -98,6 +127,9 @@ def _local_generate(prompt: str, system: str | None,
     )
 
 
+_NO_ANSWERS = "답변 모델이 꺼져 있습니다(llm_provider = \"none\"). 검색 결과만 제공합니다."
+
+
 def _keyless_llm_label(answer_file: str | None) -> str:
     """What answers ask() in keyless mode: on-device Gemma if llama.cpp is
     installed, otherwise nothing. status/doctor show this, so it must match
@@ -114,10 +146,14 @@ class LocalClient:
 
     def __init__(self, embed_model: str = DEFAULT_EMBED_MODEL, generator=None,
                  answer_repo: str | None = None, answer_file: str | None = None,
-                 answer_n_ctx: int | None = None, answer_gpu_layers: int | None = None):
-        self.llm_model = generator.llm_model if generator else _keyless_llm_label(answer_file)
+                 answer_n_ctx: int | None = None, answer_gpu_layers: int | None = None,
+                 answers: bool = True):
+        self._answers = answers  # False: llm_provider = "none" (search-only)
+        self.llm_model = (generator.llm_model if generator
+                          else _keyless_llm_label(answer_file) if answers
+                          else "none (local search-only)")
         self.embed_model = embed_model
-        self.embed_dim = LOCAL_EMBED_DIM
+        self.embed_dim = local_embed_dim(embed_model)
         self._model = None
         self._lock = threading.Lock()
         self._generator = generator  # optional API client for ask()
@@ -166,9 +202,19 @@ class LocalClient:
                     _SHARED_MODELS[self.embed_model] = self._model
             return self._model
 
+    def load_embedder(self) -> None:
+        """Load (downloading on first use) the embedding model. The engine
+        calls this on a background thread so a slow/failed first download
+        never blocks indexing or search (see Engine.embedder_state)."""
+        self._embedder()
+
     def embed(self, texts: list[str], task_type: str = "RETRIEVAL_DOCUMENT") -> np.ndarray:
         prefix = _TASK_PREFIX.get(task_type, "passage: ") if "e5" in self.embed_model.lower() else ""
-        vecs = list(self._embedder().embed([prefix + t[:4000] for t in texts]))
+        # batch 32, not fastembed's 256: onnxruntime's arena keeps the peak
+        # of the largest batch, and 256 long chunks held ~10.8 GB private
+        # (vs 2.5 GB) while also running slower on CPU · identical vectors
+        vecs = list(self._embedder().embed([prefix + t[:4000] for t in texts],
+                                           batch_size=_EMBED_BATCH))
         out = np.asarray(vecs, dtype=np.float32)
         return normalize_embeddings(out)
 
@@ -179,6 +225,8 @@ class LocalClient:
     def generate(self, prompt: str, system: str | None = None, **kw) -> str:
         if self._generator is not None:
             return self._generator.generate(prompt, system=system, **kw)
+        if not self._answers:
+            raise RuntimeError(_NO_ANSWERS)
         return _local_generate(prompt, system, self._answer_repo, self._answer_file,
                                self._answer_n_ctx, self._answer_gpu_layers)
 
@@ -189,6 +237,46 @@ class LocalClient:
         return parse_json_loose(
             _local_generate(prompt, system, self._answer_repo, self._answer_file,
                             self._answer_n_ctx, self._answer_gpu_layers))
+
+    def can_generate(self) -> bool:
+        """Whether generate()/generate_stream() can answer at all."""
+        if self._generator is not None:
+            can = getattr(self._generator, "can_generate", None)
+            return bool(can()) if callable(can) else True
+        if not self._answers:
+            return False
+        from . import gemma
+        return gemma.available()[0]
+
+    def generate_stream(self, prompt: str, system: str | None = None,
+                        temperature: float = 0.2, history: list[dict] | None = None,
+                        max_output_tokens: int | None = None, **kw):
+        """Text deltas: the API generator's stream, or on-device Gemma's."""
+        if self._generator is not None:
+            stream = getattr(self._generator, "generate_stream", None)
+            if callable(stream):
+                yield from stream(prompt, system=system, temperature=temperature,
+                                  history=history, max_output_tokens=max_output_tokens)
+            else:
+                yield self._generator.generate(prompt, system=system,
+                                               temperature=temperature)
+            return
+        from . import gemma
+
+        if not self._answers:
+            raise RuntimeError(_NO_ANSWERS)
+        if not gemma.available()[0]:
+            _local_generate(prompt, system)  # raises the Korean guidance
+            return
+        kw2: dict[str, Any] = {}
+        if self._answer_repo and self._answer_file:
+            kw2 = {"repo": self._answer_repo, "file": self._answer_file}
+        if self._answer_n_ctx:
+            kw2["n_ctx"] = self._answer_n_ctx
+        if self._answer_gpu_layers is not None:
+            kw2["gpu_layers"] = self._answer_gpu_layers
+        yield from gemma.chat_stream(system or "", list(history or []), prompt,
+                                     max_output_tokens=max_output_tokens or 1024, **kw2)
 
     def close(self) -> None:
         if self._generator is not None:

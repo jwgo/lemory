@@ -93,7 +93,7 @@ def test_save_memory_links_related_and_flags_duplicate(engine, vault):
     assert top["title"] == "장애 연락처"
     assert top["near_duplicate"] is True
     # the new note's frontmatter carries the links
-    text = (vault / b).read_text()
+    text = (vault / b).read_text(encoding="utf-8")
     assert "related:" in text and "[[장애 연락처]]" in text
     assert "possible_duplicate_of:" in text
 
@@ -103,7 +103,7 @@ def test_save_memory_unrelated_content_gets_no_duplicate_flag(engine, vault):
     save_memory(engine, "결제 서비스 장애 시 우선 연락처는 김지수", title="장애 연락처")
     c = save_memory(engine, "완전히 무관한 주제: 화분에 물은 화요일마다 준다", title="화분 물주기")
     assert all(not r["near_duplicate"] for r in getattr(c, "related", []))
-    text = (vault / c).read_text()
+    text = (vault / c).read_text(encoding="utf-8")
     assert "possible_duplicate_of:" not in text
 
 
@@ -113,4 +113,4 @@ def test_save_memory_relate_disabled(engine, vault):
     save_memory(engine, "fact one about deploys", title="Fact1")
     d = save_memory(engine, "fact one about deploys again", title="Fact2")
     assert getattr(d, "related", []) == []
-    assert "related:" not in (vault / d).read_text()
+    assert "related:" not in (vault / d).read_text(encoding="utf-8")

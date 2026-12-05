@@ -12,6 +12,7 @@ agent-ready repair prompt (the mex `sync` trick, vault edition).
 """
 
 from __future__ import annotations
+from ..textio import read_text_any
 
 import re
 from pathlib import Path
@@ -54,7 +55,7 @@ def detect_drift(engine: "Engine", max_per_kind: int = 50) -> dict:
         # needs the raw file — but the early-exit above means a saturated run
         # stops re-reading the rest of the vault
         try:
-            raw = (vault / d.path).read_text(encoding="utf-8", errors="replace")
+            raw = read_text_any(vault / d.path)
         except OSError:
             continue
         for m in _MD_LINK_RE.finditer(raw):

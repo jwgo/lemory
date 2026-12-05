@@ -1,0 +1,19 @@
+{
+  "name": "Lemory",
+  "short_name": "Lemory",
+  "description": "내 볼트 위의 조용한 세컨드 브레인",
+  "lang": "ko",
+  "start_url": "./#/today",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F6F4EF",
+  "theme_color": "#F6F4EF",
+  "icons": [
+    {"src": "./favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
+    {"src": "./icon-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable"}
+  ],
+  "shortcuts": [
+    {"name": "빠른 기록", "url": "./#/inbox"},
+    {"name": "묻기", "url": "./#/ask"}
+  ]
+}

@@ -91,7 +91,7 @@ def test_index_exposes_bounded_errors(engine, monkeypatch):
         monkeypatch.setattr(
             engine,
             "index",
-            lambda full=False: SyncReport(unchanged=4, errors=errors),
+            lambda full=False, **kw: SyncReport(unchanged=4, errors=errors),
         )
         body = client.post("/index", json={"full": False}).json()
         assert body["error_count"] == 25
@@ -164,7 +164,18 @@ def test_console_config_roundtrip(engine):
         assert client.patch("/api/config", json={"context_style": "weird"}).status_code == 400
 
 
-def test_console_ui_served(engine):
+def test_console_ui_served(engine, tmp_path, monkeypatch):
+    # hermetic: the legacy page (no built SPA), whatever console/dist holds
+    import shutil
+
+    import lemory.interfaces.http as http_mod
+
+    legacy = tmp_path / "legacy-console"
+    legacy.mkdir()
+    real = http_mod.console_dir()
+    for name in ("index.html", "app.css", "app.js"):
+        shutil.copy(real / name, legacy / name)
+    monkeypatch.setattr(http_mod, "console_dir", lambda: legacy)
     app = build_app(engine, watch=False)
     with TestClient(app, base_url="http://127.0.0.1") as client:
         home = client.get("/")

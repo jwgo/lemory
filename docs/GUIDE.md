@@ -1,7 +1,9 @@
 # 🍋 Lemory Getting-Started Guide
 
 Ten minutes from zero to an Obsidian vault that answers questions.
-**The whole path is free** (one free API key, no credit card, or no key at all).
+**The whole path can be free**: search, capture and imports need no key;
+for free answers one Gemini key is enough (no credit card). An Anthropic
+key (`ANTHROPIC_API_KEY`), if you have one, takes precedence for answers.
 
 *한국어 가이드: [GUIDE.ko.md](GUIDE.ko.md)*
 
@@ -11,9 +13,9 @@ Ten minutes from zero to an Obsidian vault that answers questions.
 
 | Requirement | How to check |
 |---|---|
-| Python 3.10+ | `python3 --version` |
-| An Obsidian vault (any folder of `.md` files works) | you just need its path |
-| A free Gemini API key (2 min, issued below) | - |
+| Python 3.11+ | `python3 --version` |
+| An Obsidian vault (any folder of `.md` files works) | you just need its path; `lemory up` can create a new one |
+| (optional) an answer key: a free Gemini key (2 min, issued below) or a Claude key | not needed for search |
 
 > You don't need Obsidian itself; any folder of markdown files is a vault.
 
@@ -37,15 +39,23 @@ inside it.
 ## 3. Setup: one command is enough
 
 ```bash
-lemory up                        # interactive: asks for your vault, then indexes
-lemory up ~/Obsidian/MyVault     # zero questions: detect mode → index → dashboard
-lemory up ~/Vault --key <KEY>    # Gemini cloud mode
+lemory up                        # interactive: asks for your vault, then opens the console
+lemory up ~/Obsidian/MyVault     # zero questions: detect mode → console → index in the background
+lemory up ~/NewVault --create    # create the folder if it doesn't exist
+lemory up ~/Vault --key <KEY>    # save a key: sk-ant-... as the Claude key, anything else as the Gemini key
 ```
 
-`up` auto-detects the best mode: a Gemini key → cloud; llama.cpp installed →
-e5-small-ko-v2 embeddings + Gemma 4 answers on-device; otherwise search-only
-local. Run it interactively and it offers to `pip install "lemory[llama]"` for
-on-device Gemma answers. No number menu, no wizard. Then:
+`up` auto-detects the mode. With no key, or only a Claude key, search runs
+on the on-device e5-small-ko-v2 embedder (keyword search first while the
+model downloads). With a Gemini or OpenAI key and no `provider` set,
+embeddings use that cloud, as in 0.3.0. Answers are looked up in this
+order: Claude key (`ANTHROPIC_API_KEY`) → Gemini key → OpenAI key → a local
+Ollama / LM Studio server set as `openai_base_url` → on-device Gemma 4 if
+llama.cpp is installed; with none of them it is search-only. Run
+interactively, it offers `pip install "lemory[llama]"` with a default of
+No (the build can be slow or need a compiler, and there are no prebuilt
+Windows wheels). If Lemory is already running for that vault it just prints
+the console URL. No number menu, no wizard. Then:
 
 ```bash
 lemory ask "what did we decide in last week's meeting?"
@@ -65,16 +75,20 @@ talks to it.
 lemory up ~/Obsidian/MyVault      # config + first index + serve, in one go
 ```
 Search works with no key at all (local embeddings). Want AI answers (`ask`)?
-`lemory up` sets up on-device Gemma 4 by default (no key) when llama.cpp is
-installed; pass `--key <KEY>` for Gemini instead.
+Set `ANTHROPIC_API_KEY` (Claude Haiku), save a Gemini key with
+`--key <KEY>`, point `openai_base_url` at Ollama / LM Studio, or, with
+llama.cpp installed, on-device Gemma 4 is used (no key).
 
 **2. Keep it running (recommended: the always-on backend)**
 ```bash
 lemory serve                       # http://127.0.0.1:8377
 ```
-- Web console: **Overview** (stats, one-click reindex) · **Knowledge** (folder
-  tree, backlinks) · **Search** (cited answers, or ms-fast search) · **Settings**
-  (embedder + retrieval knobs, from the screen) · <kbd>⌘K</kbd> jump anywhere.
+- Web console: **오늘 Today** (daily note + briefing) · **받은함 Inbox**
+  (captures, web clips, imported documents) · **노트 Notes** (folders,
+  editor, backlinks) · **묻기 Ask** (cited answers) · **복습 Review** ·
+  **기억 Memory** · **그래프 Graph** · **설정 Settings**. <kbd>⌘K</kbd> finds
+  and jumps anywhere, <kbd>⌘J</kbd> captures, <kbd>?</kbd> lists shortcuts.
+  The first run shows index progress.
 - **While it runs, vault edits re-index within seconds**; no manual indexing.
 - **When you need it on:** the Obsidian plugin, the web dashboard, and the REST
   API all require `serve`. Start it on login and you have "always-there memory".
@@ -96,6 +110,23 @@ These open the index directly, so they work whether or not `serve` is running.
 ```bash
 claude mcp add lemory -- lemory mcp --vault ~/Obsidian/MyVault --client claude-code
 ```
+With `serve` running, MCP clients that speak HTTP can use
+`http://127.0.0.1:8377/mcp` instead (needs the `mcp` extra).
+
+**5. Daily verbs (0.4.0)**
+```bash
+lemory today                               # today's briefing (--open creates the daily note)
+lemory capture "a passing thought"         # one line into the inbox
+lemory capture --url https://...           # a web page's article into the inbox
+lemory import kakao "KakaoTalk_chat.txt"   # KakaoTalk export → one note per day (--dry-run to preview)
+lemory import file report.hwpx             # 한글 document → inbox note (.hwp: pip install "lemory[hwp]")
+lemory review --go                         # grade spaced-recall cards one by one
+lemory grep CUST-0088                      # exact match in the raw text, with line numbers
+lemory read meetings/weekly.md --start 40  # read from that line
+```
+Daily notes land in `일지/` and captures in `받은함/` as plain `.md`
+(`daily_folder`, `inbox_folder` change that). Re-importing a KakaoTalk
+export never duplicates, and days you edited are left alone.
 
 Stuck? `lemory doctor` tells you which tier you're on, whether `ask` works, and
 what to do next.
@@ -359,7 +390,8 @@ lemory status
 
 | Symptom | Fix |
 |---|---|
-| `No API key found` | set `GEMINI_API_KEY`; `lemory up --key <KEY>` does it for you |
+| "답변 모델이 없어…" (no answer model) / `No API key found` | search still works. For answers set `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` in the environment or `~/.lemory/env` (`lemory up --key <KEY>` saves a Gemini key), or connect Ollama / LM Studio via `openai_base_url` |
+| "색인 DB를 다른 Lemory 프로세스가 쓰고 있습니다" (index locked) | use the server / daemon that is already running, or stop it (`lemory daemon stop`) and retry; `LEMORY_DEBUG=1` shows the full error |
 | 429 / brief stalls | free-tier limit; Lemory waits and retries. Not a charge |
 | Odd results | `lemory index --full`; still odd → open an issue |
 | Console won't open | is `lemory serve` running? port 8377 free? |

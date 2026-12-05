@@ -107,6 +107,60 @@ CREATE TABLE IF NOT EXISTS event_log (
 """
 
 
+# --------------------------------------------------------------- migrations
+# Ordered, idempotent schema steps. PRAGMA user_version records how many have
+# been applied; a fresh DB (built from SCHEMA above) runs them all as no-ops
+# and lands on SCHEMA_VERSION. APPEND ONLY: never reorder or edit a shipped
+# step · a changed shape is a new step. Feature packages that need their own
+# tables use Store.ensure_schema / register_schema instead (no version slot).
+
+
+def _m1_documents_wikilinks(c: sqlite3.Connection) -> None:
+    """pre-0.2 databases have no documents.wikilinks column."""
+    cols = {r[1] for r in c.execute("PRAGMA table_info(documents)")}
+    if "wikilinks" not in cols:
+        c.execute("ALTER TABLE documents ADD COLUMN wikilinks TEXT NOT NULL DEFAULT '[]'")
+
+
+def _m2_morph_fts(c: sqlite3.Connection) -> None:
+    """Korean morpheme index (optional Kiwi leg): one row per chunk, rowid =
+    chunks.id, text = content-morpheme lemmas. A separate table on purpose ·
+    chunks_fts' vocabulary drives typo repair and the boilerplate gates, and
+    must not shift when the morpheme leg is switched on."""
+    c.execute("CREATE VIRTUAL TABLE IF NOT EXISTS chunks_morph USING fts5("
+              "text, tokenize='unicode61')")
+
+
+MIGRATIONS = [_m1_documents_wikilinks, _m2_morph_fts]
+SCHEMA_VERSION = len(MIGRATIONS)
+
+# name -> sql, applied by every Store opened after registration
+_REGISTERED_SCHEMAS: dict[str, str] = {}
+
+
+def register_schema(name: str, sql: str) -> None:
+    """Register an extension schema (idempotent SQL) to be applied by every
+    Store constructed afterwards; stores that are already open should call
+    ``store.ensure_schema(name, sql)`` directly. See Store.ensure_schema."""
+    _REGISTERED_SCHEMAS[name] = sql
+
+
+def _split_sql(sql: str) -> list[str]:
+    """Split a script into complete statements (trigger bodies and string
+    literals containing ';' stay intact)."""
+    out: list[str] = []
+    buf = ""
+    for line in sql.splitlines(keepends=True):
+        buf += line
+        if sqlite3.complete_statement(buf):
+            if buf.strip().strip(";").strip():
+                out.append(buf.strip())
+            buf = ""
+    if buf.strip().strip(";").strip():
+        out.append(buf.strip())
+    return out
+
+
 @dataclass
 class ChunkHit:
     chunk_id: int
@@ -173,14 +227,34 @@ def hangul_bigrams(text: str) -> list[str]:
     return grams
 
 
+# What fts_index_text appends, as a version: an index whose meta 'fts_text_v'
+# differs gets its FTS rows rewritten once (Store.rebuild_fts).
+FTS_TEXT_VERSION = "2"
+
+# A Latin/digit word glued to Hangul ('Tom이라는', 'Notion에서', 'iPhone15로'):
+# unicode61 keeps the whole run as ONE token, so the word never matches its
+# own bare form or the same word under another 조사. Pure numbers are left
+# out on purpose ('5월', '10시' would put near-universal terms in the query).
+_CJK_CLASS = "가-힣ぁ-ヿ一-鿿"
+_GLUED_LATIN = re.compile(
+    rf"[0-9A-Za-z]{{2,}}(?=[{_CJK_CLASS}])|(?<=[{_CJK_CLASS}])[0-9A-Za-z]{{2,}}")
+
+
+def glued_latin_words(text: str) -> list[str]:
+    """Latin-script words (2+ chars, at least one letter) written without a
+    space next to Hangul/Kana/Han, in order of appearance."""
+    return [w for w in _GLUED_LATIN.findall(text) if not w.isdigit()]
+
+
 def fts_index_text(text: str) -> str:
-    """Text as stored in the FTS index: original + Hangul bigrams.
+    """Text as stored in the FTS index: original + Hangul bigrams + the bare
+    form of every Latin word glued to Hangul.
 
     The FTS table is match-only (display text comes from `chunks`), so
-    appending bigrams is invisible to users.
+    appending these is invisible to users.
     """
-    grams = hangul_bigrams(text)
-    return text if not grams else f"{text}\n{' '.join(grams)}"
+    extra = hangul_bigrams(text) + glued_latin_words(text)
+    return text if not extra else f"{text}\n{' '.join(extra)}"
 
 
 def query_hangul_grams(text: str) -> list[str]:
@@ -216,7 +290,11 @@ def _fts_escape(query: str) -> str:
     terms = [t.replace('"', "") for t in query.split()]
     terms = [t for t in terms if t.strip()][:16]  # cap pathological queries
     grams = query_hangul_grams(" ".join(terms))[:48]
-    all_terms = terms + grams
+    # 'Tom이었어' -> also 'Tom': the index holds the bare word (fts_index_text)
+    seen = {t.lower() for t in terms}
+    bare = [w for w in dict.fromkeys(glued_latin_words(" ".join(terms)))
+            if w.lower() not in seen][:8]
+    all_terms = terms + bare + grams
     if not all_terms:
         return '""'
     return " OR ".join(f'"{t}"' for t in all_terms)
@@ -273,14 +351,16 @@ class Store:
         self._lexicon_buckets: Optional[dict] = None  # FTS term -> doc count
         self._term_doc: Optional[dict[str, int]] = None  # FTS term -> chunk df
         self._doc_dates: Optional[dict[int, float]] = None  # doc_id -> epoch
+        # derived read-side structures (title tables, suggest indexes, …)
+        # built by callers through cached(); dropped on every index change
+        self._derived: dict[str, object] = {}
+        # bumped on every index change · lets callers outside the store
+        # (engine-level caches) detect staleness without a query
+        self.generation = 0
         self._dirty = True
         try:
             with self.conn() as c:
                 c.executescript(SCHEMA)
-                # migrate pre-wikilinks databases in place
-                cols = {r["name"] for r in c.execute("PRAGMA table_info(documents)")}
-                if "wikilinks" not in cols:
-                    c.execute("ALTER TABLE documents ADD COLUMN wikilinks TEXT NOT NULL DEFAULT '[]'")
         except sqlite3.DatabaseError as e:
             # the vault is the source of truth — a corrupted index is
             # recoverable by rebuilding, never a reason to be dead in the water
@@ -293,18 +373,112 @@ class Store:
                     p.replace(Path(str(quarantine) + suffix))
             with self.conn() as c:
                 c.executescript(SCHEMA)
+        # versioned migrations run OUTSIDE the quarantine handler above: a
+        # migration that fails (or times out on a lock held by a second
+        # process) must surface as an error, never move the user's index and
+        # embed cache aside as if the file were corrupt
+        self._migrate()
+        for name, sql in list(_REGISTERED_SCHEMAS.items()):
+            self.ensure_schema(name, sql)
+
+    # ------------------------------------------------------------ migrations
+    def schema_version(self) -> int:
+        return int(self.conn().execute("PRAGMA user_version").fetchone()[0])
+
+    def _migrate(self) -> None:
+        """Bring the DB to SCHEMA_VERSION by running the ordered MIGRATIONS
+        steps it has not seen yet (PRAGMA user_version = steps applied).
+
+        Every step is idempotent (IF NOT EXISTS / column probes), so a fresh
+        DB built from SCHEMA, a v0 DB from any older release, and a DB some
+        step already half-touched all converge on the same shape. The version
+        is re-read under BEGIN IMMEDIATE: two processes opening one DB (CLI
+        next to a running server) serialize, and the loser sees the winner's
+        version and does nothing."""
+        if self.schema_version() >= SCHEMA_VERSION:
+            return
+        c = self.conn()
+        c.commit()  # no implicit transaction may be open before BEGIN
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            v = int(c.execute("PRAGMA user_version").fetchone()[0])
+            for step in MIGRATIONS[v:]:
+                step(c)
+            if v < SCHEMA_VERSION:
+                c.execute(f"PRAGMA user_version = {int(SCHEMA_VERSION)}")
+            c.commit()
+        except BaseException:
+            c.rollback()
+            raise
+
+    def ensure_schema(self, name: str, sql: str) -> None:
+        """Idempotently apply an extension schema (tables/indexes owned by a
+        feature package, e.g. ``brain``) to this open store.
+
+        `sql` must be re-runnable (``CREATE TABLE IF NOT EXISTS`` …). The
+        script runs once per distinct (name, sql) pair · its sha256 is kept
+        in ``meta`` under ``schema:<name>``, so calling this on every startup
+        costs one SELECT. Changing the SQL re-runs it (still IF NOT EXISTS ·
+        column additions belong in a new statement guarded by the caller).
+        Extensions never consume core ``user_version`` numbers.
+
+            store.ensure_schema("brain.review", '''
+                CREATE TABLE IF NOT EXISTS review_state (
+                    path TEXT PRIMARY KEY, due REAL NOT NULL, ...);''')
+
+        See also module-level :func:`register_schema` to have every Store
+        opened later in the process apply it automatically."""
+        digest = hashlib.sha256(sql.encode("utf-8")).hexdigest()
+        key = f"schema:{name}"
+        if self.get_meta(key) == digest:
+            return
+        c = self.conn()
+        c.commit()
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            row = c.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+            if not row or row["value"] != digest:
+                for stmt in _split_sql(sql):
+                    c.execute(stmt)
+                c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES(?,?)",
+                          (key, digest))
+            c.commit()
+        except BaseException:
+            c.rollback()
+            raise
+
+    def cached(self, key: str, build):
+        """Memoize a derived structure until the next index change (the same
+        invalidation the vector matrix and lexicon use)."""
+        with self._matrix_lock:
+            hit = self._derived.get(key)
+            gen = self.generation
+        if hit is not None:
+            return hit
+        val = build()
+        with self._matrix_lock:
+            if self.generation == gen:  # a write mid-build makes val stale
+                self._derived[key] = val
+        return val
 
     def conn(self) -> sqlite3.Connection:
         c = getattr(self._local, "conn", None)
         if c is None:
             c = sqlite3.connect(self.db_path, check_same_thread=False)
-            c.row_factory = sqlite3.Row
-            c.execute("PRAGMA journal_mode=WAL")
-            c.execute("PRAGMA foreign_keys=ON")
-            c.execute("PRAGMA synchronous=NORMAL")
-            # a second lemory process (CLI next to a running server) must wait
-            # for write locks instead of failing with 'database is locked'
-            c.execute("PRAGMA busy_timeout=8000")
+            try:
+                c.row_factory = sqlite3.Row
+                c.execute("PRAGMA journal_mode=WAL")
+                c.execute("PRAGMA foreign_keys=ON")
+                c.execute("PRAGMA synchronous=NORMAL")
+                # a second lemory process (CLI next to a running server) must wait
+                # for write locks instead of failing with 'database is locked'
+                c.execute("PRAGMA busy_timeout=8000")
+            except sqlite3.DatabaseError:
+                # a corrupt file fails on the first PRAGMA · release the handle
+                # so the quarantine rename works on Windows, where an open
+                # file cannot be moved
+                c.close()
+                raise
             self._local.conn = c
         return c
 
@@ -316,6 +490,26 @@ class Store:
     def all_docs(self) -> list[DocRecord]:
         rows = self.conn().execute("SELECT * FROM documents").fetchall()
         return [self._doc(r) for r in rows]
+
+    def docs_containing(self, needle: str, ignore_case: bool = True) -> set[int]:
+        """Ids of documents with an indexed chunk containing `needle` verbatim.
+
+        One sequential read of the index instead of one file open per note:
+        the exact-search verb checks these notes FIRST, so a large or cold
+        vault answers from every indexed match before its time budget, not
+        from whichever folder sorts first. LIKE folds ASCII case only, and a
+        chunk is not always the raw text, so this is an ordering hint: the
+        caller still verifies each note on disk and scans the rest."""
+        if not needle:
+            return set()
+        c = self.conn()
+        if ignore_case:
+            esc = needle.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+            rows = c.execute("SELECT DISTINCT doc_id FROM chunks WHERE text LIKE ? ESCAPE '!'",
+                             (f"%{esc}%",))
+        else:
+            rows = c.execute("SELECT DISTINCT doc_id FROM chunks WHERE instr(text, ?) > 0", (needle,))
+        return {int(r[0]) for r in rows}
 
     @staticmethod
     def _doc(row: sqlite3.Row) -> DocRecord:
@@ -337,6 +531,8 @@ class Store:
             self._lexicon_buckets = None
             self._term_doc = None
             self._doc_dates = None
+            self._derived = {}
+            self.generation += 1
 
     def _upsert_document_tx(
         self, c: sqlite3.Connection, path: str, title: str, content_hash: str,
@@ -362,10 +558,12 @@ class Store:
     def _replace_chunks_tx(
         self, c: sqlite3.Connection, doc_id: int, title: str,
         chunks: list[tuple[str, str]], vectors: Optional[np.ndarray],
+        morph: Optional[list[str]] = None,
     ) -> list[int]:
         old = [r["id"] for r in c.execute("SELECT id FROM chunks WHERE doc_id=?", (doc_id,))]
         for cid in old:
             c.execute("DELETE FROM chunks_fts WHERE rowid=?", (cid,))
+            c.execute("DELETE FROM chunks_morph WHERE rowid=?", (cid,))
         c.execute("DELETE FROM chunks WHERE doc_id=?", (doc_id,))
         ids: list[int] = []
         for i, (heading, text) in enumerate(chunks):
@@ -380,6 +578,9 @@ class Store:
                 "INSERT INTO chunks_fts(rowid, text, title, heading) VALUES(?,?,?,?)",
                 (cid, fts_index_text(text), fts_index_text(title), heading),
             )
+            if morph is not None and i < len(morph) and morph[i]:
+                c.execute("INSERT INTO chunks_morph(rowid, text) VALUES(?,?)",
+                          (cid, morph[i]))
         return ids
 
     def upsert_document(
@@ -398,15 +599,17 @@ class Store:
         tags: list[str], frontmatter: dict, indexed_at: float,
         wikilinks: list[str] | None,
         chunks: list[tuple[str, str]], vectors: Optional[np.ndarray],
+        morph: Optional[list[str]] = None,
     ) -> int:
         """Atomically write a note's document row AND its chunks in one
         transaction, so a crash can never leave the hash committed while the
-        chunks are stale (which incremental sync would then skip forever)."""
+        chunks are stale (which incremental sync would then skip forever).
+        `morph` (optional, parallel to `chunks`) fills the morpheme index."""
         c = self.conn()
         try:
             doc_id = self._upsert_document_tx(
                 c, path, title, content_hash, mtime, tags, frontmatter, indexed_at, wikilinks)
-            self._replace_chunks_tx(c, doc_id, title, chunks, vectors)
+            self._replace_chunks_tx(c, doc_id, title, chunks, vectors, morph)
             c.commit()
         except BaseException:
             c.rollback()
@@ -423,6 +626,7 @@ class Store:
         chunk_ids = [r["id"] for r in c.execute("SELECT id FROM chunks WHERE doc_id=?", (doc_id,))]
         for cid in chunk_ids:
             c.execute("DELETE FROM chunks_fts WHERE rowid=?", (cid,))
+            c.execute("DELETE FROM chunks_morph WHERE rowid=?", (cid,))
         c.execute("DELETE FROM documents WHERE id=?", (doc_id,))
         c.commit()
         self._mark_dirty()
@@ -910,6 +1114,36 @@ class Store:
         top = top[np.argsort(-sims[top])]
         return [(int(ids[i]), float(sims[i])) for i in top]
 
+    def chunk_similarities(self, query_vec: np.ndarray,
+                           chunk_ids: list[int]) -> dict[int, float]:
+        """Exact cosine of the query with the given chunks (those that have a
+        vector of the query's dimension). Small vaults read the in-memory
+        matrix; an ANN-backed vault fetches only the asked rows."""
+        if not chunk_ids:
+            return {}
+        q = query_vec.astype(np.float32)
+        if self.vector_index_kind() == "exact":
+            matrix, _ids, pos = self._ensure_matrix()
+            if matrix.shape[0] == 0 or matrix.shape[1] != q.shape[0]:
+                return {}
+            rows = [(int(c), pos[int(c)]) for c in chunk_ids if int(c) in pos]
+            if not rows:
+                return {}
+            sims = matrix[[p for _, p in rows]] @ q
+            return {c: float(s) for (c, _), s in zip(rows, sims)}
+        out: dict[int, float] = {}
+        ids = [int(c) for c in chunk_ids]
+        for i in range(0, len(ids), 900):
+            part = ids[i:i + 900]
+            marks = ",".join("?" * len(part))
+            for r in self.conn().execute(
+                    f"SELECT id, vec FROM chunks WHERE id IN ({marks}) AND vec IS NOT NULL",
+                    part):
+                v = np.frombuffer(r["vec"], dtype=np.float32)
+                if v.shape[0] == q.shape[0]:
+                    out[int(r["id"])] = float(v @ q)
+        return out
+
     def doc_mean_vectors(self) -> tuple[np.ndarray, np.ndarray]:
         """(matrix[n_docs, dim], doc_ids) · L2-normalized mean chunk vector per
         doc. Feeds the semantic-fallback link builder; derived from the
@@ -999,6 +1233,63 @@ class Store:
             out[i] = r["text"] if r else None
         return out[0], out[1]
 
+    # speaker-turn chunk role marks, carried as the LAST heading segment
+    # ('Session 01 > 👤 나'). Must equal ingestion.markdown.TURN_*; a test pins
+    # them. 👤 human turn of a human–AI chat, 📌 same + standing instruction,
+    # 🤖 AI turn.
+    TURN_USER, TURN_PIN, TURN_AI = "👤", "📌", "🤖"
+    TURN_MARKS = (TURN_USER, TURN_PIN, TURN_AI)
+
+    @classmethod
+    def turn_role(cls, heading: str) -> str:
+        """'user' | 'pin' | 'ai' | '' from a chunk heading."""
+        last = (heading or "").rsplit(" > ", 1)[-1][:1]
+        return {cls.TURN_USER: "user", cls.TURN_PIN: "pin",
+                cls.TURN_AI: "ai"}.get(last, "")
+
+    def doc_chunk_counts(self) -> dict[int, int]:
+        """doc_id -> number of chunks, cached until the next index change."""
+        return self.cached("doc_chunk_counts", lambda: {
+            r[0]: r[1] for r in self.conn().execute(
+                "SELECT doc_id, COUNT(*) FROM chunks GROUP BY doc_id")})
+
+    def turn_index(self) -> dict:
+        """{'docs': ids of turn-chunked notes, 'pins': ids of their 📌
+        chunks}, cached until the next index change.
+
+        A turn-chunked note is told apart from a document that merely has a
+        '## 📌 공지' or '## 🤖 봇' heading by the chunker's own signature: an
+        🤖 chunk whose text carries its speaker's label ('AI: …') AND a
+        👤/📌 chunk in the same note."""
+        def build() -> dict:
+            c = self.conn()
+            ai_docs: set[int] = set()
+            for r in c.execute("SELECT doc_id, heading, text FROM chunks WHERE heading LIKE ?",
+                               (f"%{self.TURN_AI} %",)):
+                last = r["heading"].rsplit(" > ", 1)[-1]
+                if not last.startswith(f"{self.TURN_AI} "):
+                    continue
+                spk = last[2:].strip()
+                if spk and re.search(rf"(?:^|\n){re.escape(spk)}[ \t]*[:：]", r["text"]):
+                    ai_docs.add(r["doc_id"])
+            docs: set[int] = set()
+            pins: list[int] = []
+            if ai_docs:
+                for r in c.execute("SELECT id, doc_id, heading FROM chunks "
+                                   "WHERE heading LIKE ? OR heading LIKE ?",
+                                   (f"%{self.TURN_USER} %", f"%{self.TURN_PIN} %")):
+                    if r["doc_id"] in ai_docs and self.turn_role(r["heading"]):
+                        docs.add(r["doc_id"])
+                        if self.turn_role(r["heading"]) == "pin":
+                            pins.append(r["id"])
+            return {"docs": frozenset(docs), "pins": pins}
+        return self.cached("turn_index", build)
+
+    def role_of(self, hit) -> str:
+        """turn_role of a chunk, '' unless its note is turn-chunked."""
+        role = self.turn_role(hit.heading)
+        return role if role and hit.doc_id in self.turn_index()["docs"] else ""
+
     ENRICH_HEADING = "↩ context"  # marker for index-time enrichment pseudo-chunks
     # focused chat-burst chunks (vector-only granularity; excluded from FTS —
     # their packed sibling carries the lexical signal). Must equal
@@ -1025,8 +1316,22 @@ class Store:
             out.setdefault(r["doc_id"], r["text"])
         return out
 
+    def docs_frontmatter(self, doc_ids: "list[int] | set[int]") -> dict[int, dict]:
+        """doc_id -> parsed frontmatter dict (empty when none/unparseable)."""
+        ids = list(doc_ids)
+        if not ids:
+            return {}
+        out: dict[int, dict] = {}
+        for r in self.conn().execute(
+                f"SELECT id, frontmatter FROM documents WHERE id IN ({','.join('?' * len(ids))})",
+                ids):
+            fm = _loads_or(r["frontmatter"], {})
+            out[r["id"]] = fm if isinstance(fm, dict) else {}
+        return out
+
     def replace_enrichment_chunk(self, doc_id: int, title: str, text: str,
-                                 vec: Optional[np.ndarray]) -> None:
+                                 vec: Optional[np.ndarray],
+                                 morph: Optional[str] = None) -> None:
         """Replace a doc's enrichment pseudo-chunk (frontmatter + backlink
         context for stub notes). Kept separate from content chunks so normal
         re-chunking and the embed cache are untouched."""
@@ -1036,6 +1341,7 @@ class Store:
             (doc_id, self.ENRICH_HEADING))]
         for cid in old:
             c.execute("DELETE FROM chunks_fts WHERE rowid=?", (cid,))
+            c.execute("DELETE FROM chunks_morph WHERE rowid=?", (cid,))
         c.execute("DELETE FROM chunks WHERE doc_id=? AND heading=?",
                   (doc_id, self.ENRICH_HEADING))
         if text.strip():
@@ -1049,6 +1355,9 @@ class Store:
             c.execute(
                 "INSERT INTO chunks_fts(rowid, text, title, heading) VALUES(?,?,?,?)",
                 (int(cur.lastrowid), fts_index_text(text), fts_index_text(title), ""))
+            if morph:
+                c.execute("INSERT INTO chunks_morph(rowid, text) VALUES(?,?)",
+                          (int(cur.lastrowid), morph))
         c.commit()
         self._mark_dirty()
 
@@ -1199,6 +1508,76 @@ class Store:
         rows = self._fts_query(_fts_escape(query), k)
         # bm25() returns lower-is-better; flip sign so higher is better
         return [(int(r["rowid"]), -float(r["s"])) for r in rows]
+
+    # ------------------------------------------------------- morpheme index
+    def morph_search(self, terms: list[str], k: int) -> list[tuple[int, float]]:
+        """BM25 over the morpheme table (OR of the query's morpheme terms)."""
+        safe = [t.replace('"', "") for t in terms if t and t.strip()][:24]
+        if not safe:
+            return []
+        match = " OR ".join(f'"{t}"' for t in dict.fromkeys(safe))
+        try:
+            rows = self.conn().execute(
+                "SELECT rowid, bm25(chunks_morph) AS s FROM chunks_morph "
+                "WHERE chunks_morph MATCH ? ORDER BY s LIMIT ?", (match, k)).fetchall()
+        except sqlite3.OperationalError:
+            return []
+        return [(int(r["rowid"]), -float(r["s"])) for r in rows]
+
+    def morph_count(self) -> int:
+        return int(self.conn().execute(
+            "SELECT COUNT(*) AS n FROM chunks_morph").fetchone()["n"])
+
+    def chunks_without_morph(self, limit: int = 2000) -> list[tuple[int, str]]:
+        # focused chat-burst chunks stay out of the lexical legs (their packed
+        # sibling carries every token): they get an empty morph row
+        return [(r["id"], r["text"]) for r in self.conn().execute(
+            "SELECT ch.id, CASE WHEN ch.heading = ? THEN '' ELSE ch.text END AS text "
+            "FROM chunks ch WHERE ch.id NOT IN (SELECT rowid FROM chunks_morph) "
+            "LIMIT ?", (self.BURST_HEADING, limit))]
+
+    def chunks_containing(self, needle: str, limit: int = 5000) -> list[tuple[int, str]]:
+        """Chunks whose raw text contains `needle` (plain substring scan) ·
+        used to re-tokenize only what a new user-dictionary word can touch."""
+        return [(r["id"], r["text"]) for r in self.conn().execute(
+            "SELECT id, text FROM chunks WHERE instr(text, ?) > 0 LIMIT ?",
+            (needle, limit))]
+
+    def put_morph_many(self, rows: dict[int, str]) -> None:
+        if not rows:
+            return
+        c = self.conn()
+        c.executemany("DELETE FROM chunks_morph WHERE rowid=?", [(i,) for i in rows])
+        # empty rows are written too: they mark a chunk as analyzed
+        c.executemany("INSERT INTO chunks_morph(rowid, text) VALUES(?,?)",
+                      [(i, t or "") for i, t in rows.items()])
+        c.commit()
+
+    def clear_morph(self) -> None:
+        c = self.conn()
+        c.execute("DELETE FROM chunks_morph")
+        c.commit()
+
+    # ---------------------------------------------------------- title table
+    def title_rows(self) -> list[tuple[int, str, str, list[str]]]:
+        """(doc_id, path, title, aliases) for every note · the suggest/[[
+        autocomplete source. Cached until the next index change."""
+        def _build():
+            out = []
+            for r in self.conn().execute(
+                    "SELECT id, path, title, frontmatter FROM documents"):
+                aliases: list[str] = []
+                fm = _loads_or(r["frontmatter"], {})
+                if isinstance(fm, dict):
+                    raw = fm.get("aliases") or fm.get("alias") or []
+                    if isinstance(raw, str):
+                        raw = [raw]
+                    if isinstance(raw, list):
+                        aliases = [str(a).strip() for a in raw
+                                   if isinstance(a, (str, int)) and str(a).strip()]
+                out.append((r["id"], r["path"], r["title"], aliases))
+            return out
+        return self.cached("title_rows", _build)
 
     # -------------------------------------------------------------- doc dates
     def doc_dates(self) -> dict[int, float]:
@@ -1354,6 +1733,33 @@ class Store:
     def get_meta(self, key: str) -> Optional[str]:
         row = self.conn().execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         return row["value"] if row else None
+
+    def rebuild_fts(self) -> int:
+        """Rewrite every chunks_fts row from the stored chunks with the current
+        `fts_index_text`. Text only: no file is read and nothing is embedded
+        again. One transaction, so a crash leaves the old rows in place.
+        Returns the number of rows written."""
+        c = self.conn()
+        c.commit()
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            rows = c.execute(
+                "SELECT c.id AS id, c.heading AS heading, c.text AS text, d.title AS title "
+                "FROM chunks c JOIN documents d ON d.id = c.doc_id").fetchall()
+            c.execute("DELETE FROM chunks_fts")
+            c.executemany(
+                "INSERT INTO chunks_fts(rowid, text, title, heading) VALUES(?,?,?,?)",
+                ((int(r["id"]), fts_index_text(r["text"] or ""),
+                  fts_index_text(r["title"] or ""),
+                  "" if r["heading"] == self.ENRICH_HEADING else (r["heading"] or ""))
+                 for r in rows))
+            c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('fts_text_v', ?)",
+                      (FTS_TEXT_VERSION,))
+            c.commit()
+        except BaseException:
+            c.rollback()
+            raise
+        return len(rows)
 
     def close(self) -> None:
         c = getattr(self._local, "conn", None)

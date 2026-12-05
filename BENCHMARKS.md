@@ -10,12 +10,15 @@ code, prose leakage scrubbed and verified; see `gen_multihop.py`).
 Environment note: run on a Gemini free-tier key; retrieval latency numbers
 exclude the query-embedding API call (identical for every system).
 
-## 0. Market position: every head-to-head, one table
+## 0. Market position: every head-to-head, one table (v0.3.0-era harnesses, through 2026-08)
 
 Every row below is **measured by us, on the same harness as Lemory** (same
-corpus, same models where applicable, code in `benchmarks/`). Nobody else in
-this market publishes cross-tool same-harness numbers; these regenerate from
-committed scripts. Ticks mark where the competitor genuinely leads.
+corpus, same models where applicable, code in `benchmarks/`), with the
+engine and competitor versions of the date of each run (up to 2026-08,
+Lemory 0.3.0 and the work merged after it); they were not re-run for 0.4.0.
+When these were taken we knew of no other project in this market publishing
+cross-tool same-harness numbers; these regenerate from committed scripts.
+The last column marks where the competitor genuinely leads.
 
 | System (★ at time of test) | Shared axis | Them | **Lemory** | Where they win |
 |---|---|---|---|---|
@@ -42,6 +45,10 @@ any@5 / 0.904 all@5** (§7d), and we publish the stricter "all" number too.
 Scale is validated separately: 1M-chunk ANN at 5.9 ms recall@10 1.000 (§12b)
 and the full-KorQuAD stress run (ALL 9,663 paragraphs × ALL 60,407 human
 questions, keyless): **r@1 0.858 / r@5 0.961** (§6c).
+
+The 0.4.0 self-measurement on public memory sets, with answer accuracy
+(Haiku answerer + Haiku grader, dev split, small n) and its weak spots, is
+§15. It has no rows here because no other system was run on that harness.
 
 ## 1. Multi-hop retrieval (LemoryBench, 57 questions / 54-note vault)
 
@@ -1384,6 +1391,159 @@ Readings, honestly:
   scenes instead. A true single-user vault should see higher boot coverage.
 * `--no-llm` runs the same measurement with the deterministic fallback
   bodies (no narrative). TDBAM has no equivalent offline mode to compare.
+
+## 15. suite2026: multi-session memory, work material, Korean (2026-12)
+
+The sections above mostly measure retrieval, many on sets we built. This one
+runs Lemory 0.4.0 (tree of 2026-12-05) on **public** long-term-memory and
+Korean retrieval sets through one harness (`benchmarks/suite2026/`), and
+adds an **answer-accuracy** stage. It is a self-measurement, not a
+head-to-head: no other system was run on this harness, and nothing here is
+a ranking.
+
+**Setup, read this before the numbers.**
+
+* **Engine**: local embedder `dragonkue/multilingual-e5-small-ko-v2`, hybrid
+  search, no reranker, no LLM at indexing time.
+* **Answering**: Claude Haiku, one call per question, no agentic search. The
+  context is what Lemory's own `ask()` path assembles at the cloud budget
+  (20 chunks / 40,000 chars), under the suite's answer instruction plus the
+  advice-tailoring clause the product prompt also carries. This measures
+  retrieval + context assembly + one Haiku call, not a `lemory ask` session.
+* **Grading**: Claude Haiku with the suite's judge prompts (the benchmark's
+  own prompt where it publishes one, see `judges.py`), blind to which engine
+  produced the answer.
+* **No API key was used**: answerer and grader both ran as Haiku subagents
+  over the emitted batch files. So: Haiku answerer and Haiku grader, not an
+  API run, and graded by a model, not by people.
+* **Dev split**: every number below is on the DEV split, i.e. the same
+  questions the 0.4.0 retrieval defaults were tuned on, except EngramaBench,
+  which was run for the first time and never tuned on. Each set also has a
+  held-out split (by conversation or source document); it has not been
+  spent.
+* **Small n**: read the answer numbers as direction. At n=60 the noise is
+  roughly ±0.08; at n=14 or 16 a single question moves the score by 0.06
+  to 0.07. A re-grade of identical answers flipped 2 of 60.
+
+### Answer accuracy (Haiku answerer + Haiku grader, dev split)
+
+| set | what it is | n | accuracy |
+|---|---|---|---|
+| LongMemEval-S (English, 2024) | per-question history of about 50 chat sessions | 60 | **0.90** · knowledge-update 1.00 (9), multi-session 0.88 (17), single-session-assistant 0.67 (6), single-session-preference 0.75 (4), single-session-user 1.00 (8), temporal-reasoning 0.94 (16); mean context 18.6k chars |
+| LongMemEval, Korean translation, pooled vault | all 940 sessions of all questions in ONE vault (harder than the official per-question setting) | 60 | **0.78 to 0.83** across two answer-instruction variants; the same answerer handed the gold sessions (oracle) reaches 0.85 to 0.88, the ceiling for one Haiku call |
+| EngramaBench (2026-04, MIT) | 5 personas × 20 conversations; dev = 2 personas; first run, never tuned on | 60 | **0.85** · adversarial 1.00 (16), cross_space 0.92 (12), emergent_insight 0.75 (8), single_space 0.83 (12), temporal_cross_space 0.67 (12); mean context 13.0k chars |
+| BEAM 100K (2025-10) | long single-user chats, ten memory abilities | 16 | **0.64** (the previous engine snapshot in the same grading pass: 0.56; 5 better / 2 worse / 9 tie, inside noise) |
+| HERB (2025-06) | enterprise work material: Slack, meetings, PRs, docs | 14 | **0.38 to 0.43** overall; the answerable types average 0.26 to 0.31 |
+
+The Korean pooled row was answered on the engine snapshot just before the
+last retrieval changes of this release, which brought every gold session of
+one more question (of the 60) into the answer context; it was not re-run.
+
+For context only: published LongMemEval-S results from memory vendors are
+self-reported and use other answer models and judges (often GPT-4o with the
+paper's prompt), so the 0.90 above is not comparable with them and is not
+offered as a ranking. It is also a different quantity from §7d's any@5
+0.983, which is retrieval recall over the full set with no answer step.
+
+### Retrieval (no LLM anywhere, dev split)
+
+`note_all@k`: every gold note is among the first k unique notes of the
+ranked chunk hits. `note_recall@10`: share of gold notes found.
+`unit_recall@10`: share of gold turns / messages the first 10 chunks show
+(by marker, or at least half or 200 chars of the unit's text). Definitions
+in `score.py`, identical for every arm. The committed `score.py` reports
+@5 and @10; the @20 column came from the deeper scoreboard used while
+tuning, which is not in the repository yet.
+
+| set | n | metric | **hybrid (default)** | vector only | BM25 only |
+|---|---|---|---|---|---|
+| LongMemEval, Korean pooled | 120 | note_all@10 / @20 | **0.783 / 0.850** | 0.692 / 0.767 | 0.642 / 0.742 |
+| | | unit_recall@10 | **0.738** | · | · |
+| LongMemEval-S (English) | 120 | note_all@10 | **0.950** | 0.900 | 0.817 |
+| | | note_recall@10 / unit_recall@10 | **0.972 / 0.826** | 0.952 / · | 0.900 / · |
+| ko_rag (Surromind rag-qa-benchmark-ko) | 300 | mrr@10 / any@5 | **0.928 / 0.983** | 0.919 / 0.977 | 0.886 / 0.960 |
+| AutoRAG (Korean) | 57 | nDCG@10 | **0.953** | 0.849 | 0.892 |
+| Ko-StrategyQA | 296 | nDCG@10 | 0.763 | **0.767** | 0.595 |
+| EngramaBench (answerable) | 44 | note_all@10 / @20 | **0.636 / 0.909** | 0.591 / 0.841 | 0.500 / 0.795 |
+| | | note_recall@10 | **0.844** | 0.813 | 0.798 |
+
+Search latency p50 on the laptop used: about 75 to 105 ms on the 940-session
+Korean vault and the LongMemEval vaults, 17 ms on a 20-note EngramaBench
+vault. The millisecond figures elsewhere in this file come from other
+vaults, older engines or the `--fast` path. On Ko-StrategyQA, a machine-translated Wikipedia set, the hybrid is
+not ahead of vector-only.
+
+Every current default was confirmed by switching it off on the same dev
+sets (dev again, so this guards against dead weight, not against
+overfitting). Options that did not win stay off: deterministic multi-query, the
+Kiwi morpheme leg (`lemory[ko]`), entity cards, and the ONNX cross-encoder
+reranker (mixed: more gold notes on the Korean set, fewer evidence turns on
+both, at roughly 80x the CPU latency).
+
+### What is weak, plainly
+
+* **Work material (HERB) is the weak spot.** Questions about companies and
+  people mostly fail: the answer needs an ID-to-name join across artifacts
+  (a Slack message names `CUST-…`, the name lives in a directory entry).
+  Entity cards were built for this and did not yet show an answer gain.
+* **Temporal questions across topics** are the weakest conversational
+  family (EngramaBench temporal_cross_space 0.67).
+* **Korean pooled**: the gap between 0.78 to 0.83 and the 0.85 to 0.88
+  oracle ceiling is retrieval and turn selection; above the ceiling is the
+  answer step.
+* Model-graded, dev split, small n, as above. There is no public Korean
+  long-term-memory QA benchmark, so there is no external Korean leaderboard
+  to place these against; the Korean set here is a machine translation in an
+  unofficial pooled setting.
+* Multi-query and agentic search are off by default because they did not
+  win on these sets. Multi-query (`multi_query`) adds deterministic
+  sub-query searches. Agentic search (an answering agent calling search /
+  grep / read itself, run with `benchmarks/suite2026/agentic.py`) costs
+  extra model calls. The product's `ask --deep` loop is related but was not
+  itself measured.
+
+### Data and licences
+
+Datasets are **fetched by you** (`download.py`) into an evaluation directory
+outside the repository and are never redistributed. The repository ships
+only the loaders and id manifests (`benchmarks/suite2026/manifests/`, with
+source, revision and file hashes). Several sets are non-commercial: HERB and
+LoCoMo are CC BY-NC 4.0. EngramaBench and AutoRAG are MIT; Ko-StrategyQA
+carries no licence tag (translated from MIT StrategyQA) and is for local
+evaluation only. Check each set's own terms before use.
+
+### Reproduce
+
+```bash
+E=../eval   # any directory OUTSIDE the repo
+python -I -X utf8 benchmarks/suite2026/download.py --eval-dir $E longmemeval lme_ko engrama beam herb ko_rag autorag ko_strategyqa
+python -I -X utf8 benchmarks/suite2026/prepare.py  --eval-dir $E longmemeval lme_ko engrama beam herb ko_rag autorag ko_strategyqa
+python -I -X utf8 benchmarks/suite2026/prepare.py  --eval-dir $E --turn-units lme_ko longmemeval
+python -I -X utf8 benchmarks/suite2026/judges.py   --eval-dir $E
+python -I -X utf8 benchmarks/suite2026/splits.py build --eval-dir $E
+
+# retrieval (no LLM): per dataset
+.venv/bin/python -I -X utf8 benchmarks/suite2026/run.py --dataset lme_ko \
+    --engine-label v0.4.0 --engine-src . --eval-dir $E --arms lemory,vector,bm25 --split dev
+python -I -X utf8 benchmarks/suite2026/score.py --eval-dir $E --dataset lme_ko \
+    --engine-label v0.4.0 --split dev
+
+# answer stage: emit batches, answer + grade them, score the grades
+.venv/bin/python -I -X utf8 benchmarks/suite2026/answers.py emit --dataset lme_ko \
+    --engine-label v0.4.0 --engine-src . --eval-dir $E --split dev
+#   answer each answers/<label>/<dataset>/batch_NN.jsonl, grade with gold_NN.jsonl
+#   into graded_NN.jsonl (format in answers.py: grade_value)
+python -I -X utf8 benchmarks/suite2026/answers.py score --eval-dir $E --dataset lme_ko \
+    --engine-label v0.4.0 --split dev
+```
+
+The retrieval commands regenerate the retrieval tables. The answer stage
+reproduces the protocol, not the exact December runs: `answers.py emit`
+cuts every engine's context to a fixed 3,000 tokens for like-for-like
+comparisons, while the numbers above used the product's cloud budget
+(`ask_k` 20, `ask_context_chars` 40,000) through a small override wrapper
+that is not in the repository yet, and the answering and grading were done
+as batch steps by Haiku subagents.
 
 ## Reproduce
 

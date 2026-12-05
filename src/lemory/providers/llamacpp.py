@@ -76,6 +76,12 @@ class LlamaCppLocalClient:
                 )
             return self._model
 
+    def load_embedder(self) -> None:
+        """Load (downloading on first use) the embedding model. The engine
+        calls this on a background thread so a slow/failed first download
+        never blocks indexing or search (see Engine.embedder_state)."""
+        self._embedder()
+
     def embed(self, texts: list[str], task_type: str = "RETRIEVAL_DOCUMENT") -> np.ndarray:
         # raw text both sides (matches the measured 0.853; the query-instruct
         # prefix is unmeasured here, so we do not diverge from the benchmark).
@@ -104,6 +110,16 @@ class LlamaCppLocalClient:
         return parse_json_loose(
             _local_generate(prompt, system, self._answer_repo, self._answer_file,
                             self._answer_n_ctx, self._answer_gpu_layers))
+
+    _answers = True  # llm_provider "none" is wired through LocalClient only
+
+    def can_generate(self) -> bool:
+        from .local import LocalClient
+        return LocalClient.can_generate(self)  # type: ignore[arg-type]
+
+    def generate_stream(self, prompt: str, system: str | None = None, **kw):
+        from .local import LocalClient
+        yield from LocalClient.generate_stream(self, prompt, system=system, **kw)  # type: ignore[arg-type]
 
     def close(self) -> None:
         if self._generator is not None:

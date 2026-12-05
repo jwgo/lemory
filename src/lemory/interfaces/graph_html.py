@@ -46,7 +46,7 @@ def graph_data(engine: "Engine", max_nodes: int = MAX_NODES) -> dict:
     nodes = []
     for did in keep:
         d = docs[did]
-        folder = str(Path(d.path).parent)
+        folder = Path(d.path).parent.as_posix()
         nodes.append({
             "id": did, "t": d.title, "p": d.path,
             "f": "" if folder == "." else folder,

@@ -12,7 +12,7 @@ import logging
 import random
 import re
 import time
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 import httpx
 import numpy as np
@@ -24,6 +24,55 @@ log = logging.getLogger("lemory.gemini")
 BASE = "https://generativelanguage.googleapis.com/v1beta"
 
 
+# Doc-verified 2026-12-04 (ai.google.dev models + deprecations pages):
+# gemini-3.6-flash and gemini-3.5-flash-lite are Stable; gemini-2.5-flash is
+# past shutdown (auto-routes to 3.5-flash-lite); gemini-2.5-flash-lite is still
+# served for existing users. The old IDs stay as the chain's last resort.
+DEFAULT_LLM_MODEL = "gemini-3.6-flash"
+DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+LEGACY_FALLBACKS = ("gemini-2.5-flash-lite",)
+
+# thinkingLevel values each 3.x model accepts at the low end (docs table);
+# models not listed fall back to "low", which every 3.x/4.x model accepts.
+_MIN_LEVEL = {"gemini-3.5-flash-lite": "minimal", "gemini-3.6-flash": "minimal",
+              "gemini-3.1-flash-lite": "minimal"}
+
+
+def _is_v3_plus(model: str) -> bool:
+    m = re.match(r"gemini-(\d+)", model)
+    return bool(m) and int(m.group(1)) >= 3
+
+
+def _payload(model: str, prompt: str, system: str | None, json_mode: bool,
+             temperature: float, thinking_budget: int, max_tokens: int,
+             history: list[dict] | None = None) -> dict[str, Any]:
+    """generateContent body for one model. Gemini 3+ takes thinkingLevel
+    (thinkingBudget there can 400) and recommends the default temperature;
+    2.x keeps thinkingBudget (0 = off) and our temperature."""
+    contents: list[dict[str, Any]] = []
+    for h in history or []:
+        role = h.get("role") if isinstance(h, dict) else None
+        text = str(h.get("content", "")).strip() if role else ""
+        if role in ("user", "assistant") and text and (contents or role == "user"):
+            contents.append({"role": "model" if role == "assistant" else "user",
+                             "parts": [{"text": text}]})
+    contents.append({"role": "user", "parts": [{"text": prompt}]})
+    gen: dict[str, Any] = {"maxOutputTokens": max_tokens}
+    if _is_v3_plus(model):
+        if not model.startswith("gemini-4"):  # 4.x: thinking always on, default level
+            level = "medium" if thinking_budget > 0 else _MIN_LEVEL.get(model, "low")
+            gen["thinkingConfig"] = {"thinkingLevel": level}
+    else:
+        gen["temperature"] = temperature
+        gen["thinkingConfig"] = {"thinkingBudget": thinking_budget}
+    if json_mode:
+        gen["responseMimeType"] = "application/json"
+    payload: dict[str, Any] = {"contents": contents, "generationConfig": gen}
+    if system:
+        payload["systemInstruction"] = {"parts": [{"text": system}]}
+    return payload
+
+
 def _retry_delay_from_429(body: str) -> Optional[float]:
     m = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', body)
     return float(m.group(1)) if m else None
@@ -33,8 +82,8 @@ class GeminiClient:
     def __init__(
         self,
         api_key: str,
-        llm_model: str = "gemini-2.5-flash",
-        llm_fallback_model: str = "gemini-2.5-flash-lite",
+        llm_model: str = DEFAULT_LLM_MODEL,
+        llm_fallback_model: str = DEFAULT_FALLBACK_MODEL,
         llm_rpm: int = 8,
         embed_model: str = "gemini-embedding-001",
         embed_dim: int = 768,
@@ -104,27 +153,16 @@ class GeminiClient:
         model: str | None = None,
         thinking_budget: int = 0,
         max_output_tokens: int | None = None,
+        history: list[dict] | None = None,
     ) -> str:
         """Single-turn text generation. Returns the model's text."""
-        payload: dict[str, Any] = {
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "temperature": temperature,
-                "maxOutputTokens": max_output_tokens or self.max_output_tokens,
-                "thinkingConfig": {"thinkingBudget": thinking_budget},
-            },
-        }
-        if system:
-            payload["systemInstruction"] = {"parts": [{"text": system}]}
-        if json_mode:
-            payload["generationConfig"]["responseMimeType"] = "application/json"
-
-        models = [model] if model else [self.llm_model, self.llm_fallback_model]
-        models = list(dict.fromkeys(models))  # dedupe, keep order
+        models = self._models(model)
         last: Exception | None = None
         for i, m in enumerate(models):
             url = f"{BASE}/models/{m}:generateContent"
             has_fallback = i < len(models) - 1
+            payload = _payload(m, prompt, system, json_mode, temperature, thinking_budget,
+                               max_output_tokens or self.max_output_tokens, history)
             try:
                 data = self._post(
                     url, payload, self._llm_limiter,
@@ -135,6 +173,55 @@ class GeminiClient:
             except Exception as e:  # fall through to fallback model
                 last = e
                 log.warning("model %s failed (%s)", m, e)
+        raise RuntimeError(f"all models failed: {last}")
+
+    def _models(self, model: str | None) -> list[str]:
+        if model:
+            return [model]
+        chain = [self.llm_model, self.llm_fallback_model, *LEGACY_FALLBACKS]
+        return list(dict.fromkeys(m for m in chain if m))  # dedupe, keep order
+
+    def can_generate(self) -> bool:
+        return bool(self.api_key)
+
+    def generate_stream(self, prompt: str, system: str | None = None,
+                        temperature: float = 0.2, history: list[dict] | None = None,
+                        max_output_tokens: int | None = None,
+                        model: str | None = None) -> Iterator[str]:
+        """Yield text deltas from :streamGenerateContent (SSE). Falls back to
+        the next model only while nothing has been emitted yet."""
+        models = self._models(model)
+        last: Exception | None = None
+        for i, m in enumerate(models):
+            payload = _payload(m, prompt, system, False, temperature, 0,
+                               max_output_tokens or self.max_output_tokens, history)
+            url = f"{BASE}/models/{m}:streamGenerateContent?alt=sse"
+            emitted = False
+            self._llm_limiter.acquire()
+            try:
+                with self._http.stream("POST", url, json=payload) as r:
+                    if r.status_code != 200:
+                        body = r.read().decode("utf-8", "replace")[:600]
+                        raise RuntimeError(f"Gemini error {r.status_code}: {body}")
+                    for line in r.iter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        try:
+                            data = json.loads(line[5:].strip())
+                        except json.JSONDecodeError:
+                            continue
+                        for cand in data.get("candidates") or []:
+                            for part in (cand.get("content") or {}).get("parts") or []:
+                                t = part.get("text")
+                                if t and not part.get("thought"):
+                                    emitted = True
+                                    yield t
+                return
+            except (httpx.HTTPError, RuntimeError) as e:
+                last = e
+                if emitted or i == len(models) - 1:
+                    raise RuntimeError(f"Gemini stream failed: {e}") from e
+                log.warning("model %s stream failed (%s), trying fallback", m, e)
         raise RuntimeError(f"all models failed: {last}")
 
     def generate_json(self, prompt: str, system: str | None = None, **kw) -> Any:

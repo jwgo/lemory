@@ -6,9 +6,11 @@ an unchanged vault costs zero API calls.
 """
 
 from __future__ import annotations
+from ..textio import read_text_any
 
 import hashlib
 import logging
+import os
 import re
 import threading
 import time
@@ -16,8 +18,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional
 
-from .markdown import chunk_note, embed_text_for_chunk, parse_note, render_plain
+from .markdown import (RENDER_VERSION, TURN_CHUNK_VERSION, chunk_note, embed_text_for_chunk,
+                       parse_note, parse_turns, render_plain)
 from ..storage import Store
+from ..storage.sqlite_store import FTS_TEXT_VERSION
 
 if TYPE_CHECKING:
     from ..engine import Engine
@@ -37,9 +41,12 @@ class IndexPlan:
     est_seconds: float = 0.0
     rate_chunks_per_s: float = 0.0
     rate_measured: bool = False  # False → provider default, not observed speed
+    busy: bool = False  # an index run holds the index: numbers not computed
 
     def human_eta(self) -> str:
         s = self.est_seconds
+        if self.busy:
+            return "색인 중 · 끝나면 다시 계산합니다"
         if self.embeds_needed == 0:
             return "즉시 (임베딩 캐시 적중)"
         if s < 5:
@@ -68,7 +75,13 @@ class SyncReport:
 
 
 def note_title(path: Path) -> str:
-    return path.stem
+    """Note title = file stem, NFC-normalized: macOS hands out decomposed
+    (NFD) Hangul filenames, and an NFD title never equals the NFC query a
+    user types. The PATH keeps the on-disk spelling (it is the handle used
+    to reopen the file); only titles/text/match keys are normalized."""
+    from ..retrieval.hangul import nfc
+
+    return nfc(path.stem)
 
 
 # root-level agent-instruction files (lemory agents install manages these).
@@ -132,7 +145,7 @@ def read_note_text(f: Path) -> str:
     if suffix == ".docx":
         return _read_docx(f)
     if suffix != ".pdf":
-        return f.read_text(encoding="utf-8", errors="replace")
+        return read_text_any(f)
     try:
         from pypdf import PdfReader
     except ImportError:
@@ -143,6 +156,12 @@ def read_note_text(f: Path) -> str:
     except Exception as e:  # pypdf raises a zoo of types on corrupt files
         raise OSError(f"unreadable PDF: {e}")
     return "\n\n".join(pages).strip()
+
+
+def _nfc(text: str) -> str:
+    from ..retrieval.hangul import nfc
+
+    return nfc(text)
 
 
 class Indexer:
@@ -158,11 +177,46 @@ class Indexer:
         chunks = chunk_note(
             note.body, self.cfg.chunk_chars, self.cfg.chunk_overlap,
             self.cfg.min_chunk_chars, chat_bursts=self.cfg.chat_burst_chunking,
+            turns=self._turns_on(),
         )
         if not chunks:
             plain = render_plain(note.body)
             chunks = [("", plain)] if plain else [("", title)]
         return chunks
+
+    def _turns_on(self) -> bool:
+        return bool(getattr(self.cfg, "chat_turn_chunking", True))
+
+    def _turn_sig(self) -> str:
+        """Stored as meta 'turn_chunk_v': when it differs (upgrade, or the
+        toggle flipped) the next full sync re-chunks human–AI chat notes ONLY;
+        every other note keeps its chunk rows and vectors untouched."""
+        return f"{TURN_CHUNK_VERSION}:{int(self._turns_on())}"
+
+    def _has_turn_chunks(self, doc_id: int) -> bool:
+        """A note chunked by turn under an older rule that no longer detects
+        it must be re-chunked too, or its stale turn chunks would linger."""
+        marks = Store.TURN_MARKS
+        row = self.store.conn().execute(
+            "SELECT 1 FROM chunks WHERE doc_id=? AND (" +
+            " OR ".join("heading LIKE ?" for _ in marks) + ") LIMIT 1",
+            (doc_id, *(f"%{m} %" for m in marks))).fetchone()
+        return row is not None
+
+    def _embed_or_defer(self, texts: list[str]):
+        """Embed, or (local model still downloading / failed to load) store
+        NULL vectors now · lexical search works immediately and the engine
+        back-fills vectors once the model is ready."""
+        from ..engine import EmbedderNotReady
+
+        try:
+            return self.engine.embed_documents_cached(texts)
+        except EmbedderNotReady:
+            return None, 0
+
+    def _embed_tags(self, note) -> "list[str] | None":
+        ctx = str(getattr(self.cfg, "embed_context", "title"))
+        return list(note.tags) if "tags" in ctx and note.tags else None
 
     # ------------------------------------------------------------------ plan
     # provider defaults (chunks/s) used until a real rate has been observed
@@ -188,7 +242,8 @@ class Indexer:
             dim = self.cfg.active_embed_dim()
             # a pending model switch makes the next sync a full re-embed
             stored_sig = self.store.get_meta("embed_signature")
-            if stored_sig is not None and stored_sig != f"{model}|{dim}" and self.store.chunk_count() > 0:
+            if (stored_sig is not None and stored_sig != self.engine.embed_signature()
+                    and self.store.chunk_count() > 0):
                 full = True
             # keyless→keyed upgrade: the next sync full-embeds the leftover
             # NULL-vector chunks (mirrors Engine.index) — so the ETA is honest
@@ -197,7 +252,7 @@ class Indexer:
 
         embed_keys: list[str] = []
         for f in files:
-            rel = str(f.relative_to(vault))
+            rel = f.relative_to(vault).as_posix()
             seen.add(rel)
             try:
                 raw = read_note_text(f)
@@ -209,12 +264,13 @@ class Indexer:
                 continue
             p.to_process += 1
             title = note_title(f)
-            note = parse_note(raw, title)
+            note = parse_note(_nfc(raw), title)
             chunks = self._chunk(note, title)
             p.chunks_total += len(chunks)
             if not keyless:
+                tags = self._embed_tags(note)
                 embed_keys.extend(
-                    Store.cache_key(model, dim, "doc", embed_text_for_chunk(title, h, t))
+                    Store.cache_key(model, dim, "doc", embed_text_for_chunk(title, h, t, tags))
                     for h, t in chunks
                 )
 
@@ -251,6 +307,7 @@ class Indexer:
         if targeted:
             files = []
             for rel in paths:
+                rel = Path(rel).as_posix()  # DB paths are POSIX-form on every OS
                 p = vault / rel
                 if p.is_file():
                     files.append(p)
@@ -263,9 +320,42 @@ class Indexer:
             files = iter_vault_files(vault, active_globs(self.cfg), self.cfg.exclude_dirs)
         seen_paths: set[str] = set()
         changed_docs: list[tuple[int, list[str]]] = []  # (doc_id, wikilinks)
+        if not targeted and not full and self._needs_nfc_upgrade():
+            # one-shot upgrade: indexes built before NFC normalization keep
+            # NFD titles/text for unchanged files (the hash skip never
+            # revisits them). Re-chunk everything once; embeddings of
+            # unchanged text come back from the cache.
+            log.info("normalizing Hangul (NFC) in the existing index: one full pass")
+            full = True
+        if not targeted and not full and self.store.doc_count() > 0                 and self.store.get_meta("render_v") != RENDER_VERSION:
+            # the indexed plain-text rendering changed (identifiers now keep
+            # their underscores): re-render every note once
+            log.info("index text rendering changed: one full re-render pass")
+            full = True
+        # turn chunking changed (upgrade from an index built before it, a
+        # TURN_CHUNK_VERSION bump, or the toggle): re-chunk ONLY notes in
+        # speaker-turn layout; document notes stay byte-for-byte as indexed
+        rechunk_turns = (not targeted and not full and self.store.doc_count() > 0
+                         and self.store.get_meta("turn_chunk_v") != self._turn_sig())
+        if rechunk_turns:
+            log.info("chat turn chunking changed: re-chunking conversation notes")
+        # the text appended to full-text rows changed (bare Latin words glued
+        # to Hangul): rewrite the rows from the stored chunks once. No file is
+        # read and nothing is embedded again; a full pass or a first index
+        # writes every row with the current text anyway.
+        fts_current = (full or self.store.doc_count() == 0
+                       or self.store.get_meta("fts_text_v") == FTS_TEXT_VERSION)
+        if not targeted and not fts_current:
+            try:
+                n_fts = self.store.rebuild_fts()
+                fts_current = True
+                log.info("full-text index text changed: rewrote %d rows", n_fts)
+            except Exception as e:  # search keeps working on the old rows
+                log.warning("full-text row upgrade failed: %s", e)
+                rep.errors.append(f"fts: {e}")
 
         for f in files:
-            rel = str(f.relative_to(vault))
+            rel = f.relative_to(vault).as_posix()
             seen_paths.add(rel)
             try:
                 raw = read_note_text(f)
@@ -274,12 +364,18 @@ class Indexer:
                 continue
             content_hash = hashlib.sha256(raw.encode()).hexdigest()
             existing = self.store.get_doc_by_path(rel)
+            note = None
             if existing and existing.content_hash == content_hash and not full:
-                rep.unchanged += 1
-                continue
+                if not rechunk_turns:
+                    rep.unchanged += 1
+                    continue
+                note = parse_note(_nfc(raw), note_title(f))
+                if parse_turns(note.body) is None and not self._has_turn_chunks(existing.id):
+                    rep.unchanged += 1
+                    continue
 
             title = note_title(f)
-            note = parse_note(raw, title)
+            note = note or parse_note(_nfc(raw), title)
 
             # privacy exclusion: `lemory: false` in frontmatter keeps a note
             # out of the index entirely — never searchable, never sent to any
@@ -303,8 +399,9 @@ class Indexer:
                 # still work); a key added later fills vectors on next sync
                 vectors, misses = None, 0
             else:
-                embed_texts = [embed_text_for_chunk(title, h, t) for h, t in chunks]
-                vectors, misses = self.engine.embed_documents_cached(embed_texts)
+                tags = self._embed_tags(note)
+                embed_texts = [embed_text_for_chunk(title, h, t, tags) for h, t in chunks]
+                vectors, misses = self._embed_or_defer(embed_texts)
             rep.embedded += misses
 
             doc_id = self.store.store_note(
@@ -354,9 +451,42 @@ class Indexer:
             rep.embedded += self._enrich_stubs()
             self.store.set_meta("stub_enriched", "1")
 
+        if not targeted:
+            self.store.set_meta("nfc_v1", "1")
+            self.store.set_meta("render_v", RENDER_VERSION)
+            self.store.set_meta("turn_chunk_v", self._turn_sig())
+            if fts_current:
+                self.store.set_meta("fts_text_v", FTS_TEXT_VERSION)
+
+        # optional Korean morpheme leg (Kiwi): additive index, filled after
+        # the chunk rows exist; a no-op when kiwipiepy is absent or disabled
+        from ..retrieval import morph as _morph
+
+        if _morph.enabled(self.cfg):
+            try:
+                _morph.sync(self.engine, progress=progress)
+            except Exception as e:  # the morpheme leg must never break sync
+                log.warning("morpheme index update failed: %s", e)
+                rep.errors.append(f"morph: {e}")
+
         rep.seconds = time.time() - t0
         self.store.set_meta("last_sync", str(time.time()))
         return rep
+
+    def _needs_nfc_upgrade(self) -> bool:
+        if self.store.get_meta("nfc_v1") == "1" or self.store.doc_count() == 0:
+            return False
+        import unicodedata
+
+        c = self.store.conn()
+        for r in c.execute("SELECT title FROM documents"):
+            if not unicodedata.is_normalized("NFC", r["title"]):
+                return True
+        for r in c.execute("SELECT text FROM chunks"):
+            if not unicodedata.is_normalized("NFC", r["text"]):
+                return True
+        self.store.set_meta("nfc_v1", "1")
+        return False
 
     # ----------------------------------------------------------------- graph
     def _rebuild_links(self, changed_ids: list[int], full: bool) -> None:
@@ -416,6 +546,13 @@ class Indexer:
 
     # -------------------------------------------------------- stub enrichment
     _SENT_SPLIT = re.compile(r"(?<=[.!?다요음됨])\s+|\n+")
+    # frontmatter bookkeeping (capture/inbox, Obsidian publish, timestamps):
+    # never indexed into a stub's enrichment text · `source` is NOT one: it
+    # is often the work a note is about (book/article title) and dropping it
+    # cost ko_rag MRR .917→.915 (2 queries rank 1→2)
+    _MACHINE_PROPS = frozenset({
+        "captured_at", "created", "updated", "modified", "date", "url",
+        "cssclass", "cssclasses", "publish", "permalink", "client"})
 
     def _enrich_stubs(self) -> int:
         """Give stub notes an indexed representation others can find.
@@ -449,14 +586,21 @@ class Indexer:
                 fm = _json.loads(row["frontmatter"]) if row else {}
             except _json.JSONDecodeError:
                 fm = {}
+            # property VALUES only: keys ('status', 'captured_at') are schema,
+            # not content · a query should never match a note by its key names,
+            # and Lemory's own bookkeeping props carry nothing to find
             props = []
             for k, v in fm.items():
+                if str(k).startswith("lemory") or str(k) in self._MACHINE_PROPS:
+                    continue
+                if isinstance(v, bool) or (k == "status" and str(v).strip().lower() == "inbox"):
+                    continue
                 if isinstance(v, (str, int, float)) and str(v).strip():
-                    props.append(f"{k}: {v}")
+                    props.append(str(v))
                 elif isinstance(v, list):
                     vals = [str(x) for x in v if isinstance(x, (str, int, float))][:6]
                     if vals:
-                        props.append(f"{k}: {', '.join(vals)}")
+                        props.append(", ".join(vals))
             if props:
                 parts.append(" · ".join(props[:10]))
 
@@ -497,7 +641,7 @@ class Indexer:
             vectors, misses = None, 0
         else:
             embed_texts = [embed_text_for_chunk(t, "", txt) for _, t, txt in to_embed]
-            vectors, misses = self.engine.embed_documents_cached(embed_texts)
+            vectors, misses = self._embed_or_defer(embed_texts)
         for i, (doc_id, title, text) in enumerate(to_embed):
             vec = vectors[i] if vectors is not None and text else None
             store.replace_enrichment_chunk(doc_id, title, text, vec)
@@ -635,8 +779,17 @@ class _MentionAutomaton:
 
 
 # --------------------------------------------------------------------- watch
-def watch(engine: "Engine", debounce: float = 2.0, on_sync: Optional[Callable] = None) -> None:
-    """Block and keep the index in sync with the vault (watchdog-based)."""
+def watch(engine: "Engine", debounce: float = 2.0, on_sync: Optional[Callable] = None,
+          ready: Optional[threading.Event] = None, stop: Optional[threading.Event] = None,
+          catch_up: bool = False) -> None:
+    """Block and keep the index in sync with the vault (watchdog-based).
+
+    The observer is armed FIRST; only then does `catch_up` run one full
+    incremental sync, and only then is `ready` set. An edit made before the
+    observer was listening produces no event at all, so a sync that runs
+    before arming (the old order) left a window in which a saved note was
+    never indexed until its next edit. `stop` ends the loop cleanly (the
+    observer is stopped and joined)."""
     from watchdog.events import FileSystemEventHandler
     from watchdog.observers import Observer
 
@@ -658,15 +811,29 @@ def watch(engine: "Engine", debounce: float = 2.0, on_sync: Optional[Callable] =
             return None
         if len(rel.parts) == 1 and rel.name in AGENT_FILES:
             return None
-        return str(rel)
+        return rel.as_posix()
+
+    try:  # watchdog >= 5: the OS queue overflowed, some events are gone
+        from watchdog.events import EventsLostEvent
+    except ImportError:  # pragma: no cover - older watchdog
+        EventsLostEvent = ()  # type: ignore[assignment,misc]
+    # watchdog >= 5 also reports opens and read-only closes; they never
+    # change content, so they must not wake the indexer
+    _READ_ONLY = {"opened", "closed_no_write"}
 
     class Handler(FileSystemEventHandler):
         def on_any_event(self, event):
-            if event.is_directory:
+            if EventsLostEvent and isinstance(event, EventsLostEvent):
+                with lock:  # unknown changes: rescan everything once
+                    pending["overflow"] = True
+                    pending["paths"].add("")
+                    pending["last"] = time.time()
+                return
+            if event.is_directory or event.event_type in _READ_ONLY:
                 return
             with lock:
                 for raw in (getattr(event, "dest_path", "") or "", event.src_path or ""):
-                    rel = note_path(str(raw)) if raw else None
+                    rel = note_path(os.fsdecode(raw)) if raw else None
                     if rel:
                         pending["paths"].add(rel)
                         pending["last"] = time.time()
@@ -678,16 +845,25 @@ def watch(engine: "Engine", debounce: float = 2.0, on_sync: Optional[Callable] =
     observer.start()
     log.info("watching %s", vault)
     try:
+        if catch_up:
+            # changes made before the observer was armed produced no event:
+            # one full (hash-skipping) pass picks them up
+            engine.index()
+        if ready is not None:
+            ready.set()
         while True:
-            time.sleep(0.5)
+            if stop is None:
+                time.sleep(0.5)
+            elif stop.wait(0.5):
+                break
             with lock:
-                ready = pending["paths"] and time.time() - pending["last"] >= debounce
-                paths = set(pending["paths"]) if ready else None
+                due = pending["paths"] and time.time() - pending["last"] >= debounce
+                paths = set(pending["paths"]) if due else None
                 overflow = pending["overflow"]
-                if ready:
+                if due:
                     pending["paths"].clear()
                     pending["overflow"] = False
-            if not ready:
+            if not due:
                 continue
             # targeted sync for small edits; full scan for bulk changes
             rep = engine.index() if overflow else engine.index(paths=paths)

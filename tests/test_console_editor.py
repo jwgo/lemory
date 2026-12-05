@@ -64,22 +64,32 @@ def test_graph_page_serves_html(client):
     assert "<html" in r.text.lower() or "<svg" in r.text.lower() or "<canvas" in r.text.lower()
 
 
-def test_console_js_has_no_unclosed_async_fills(client):
-    """The dogfood tour crashed on `Cannot set innerHTML of null` when a view
-    was left mid-fetch. Guard: async overview fills must go through put(),
-    never a bare `$('#x').innerHTML =` that can hit a detached node."""
+def test_console_page_and_its_assets_are_all_served(client):
+    """Whatever console ships (the built SPA in console/dist or the legacy
+    page), the HTML at / must load: every same-origin script/stylesheet it
+    references answers 200 with a sane content type, and `/` is never
+    cached (so a new build is picked up on reload)."""
     import re
-    from importlib import resources
 
-    js = resources.files("lemory.interfaces").joinpath("console/app.js").read_text(
-        encoding="utf-8")
-    # the overview async section is between renderOverview and renderKnowledge
-    start = js.index("async function renderOverview")
-    end = js.index("async function renderKnowledge")
-    section = js[start:end]
-    bare = re.findall(r'\$\("#(tiles|acts|memFeed|qlog|clients|hot|recent|sys)"\)\.innerHTML\s*=', section)
-    assert not bare, f"overview async fill bypasses put(): {bare}"
-    assert "const put = (sel, html)" in js       # the guard helper exists
+    home = client.get("/")
+    assert home.status_code == 200 and "text/html" in home.headers["content-type"]
+    assert "no-cache" in home.headers.get("cache-control", "")
+    refs = re.findall(r'(?:src|href)="(\.?/[^"#?]+\.(?:js|css|mjs|svg|webmanifest))'
+                      r'(?:\?[^"]*)?"', home.text)
+    assert any(r.endswith((".js", ".mjs")) for r in refs), "console HTML loads no script"
+    for ref in refs:
+        url = "/" + ref.lstrip("./")          # page lives at /, so ./x == /x
+        r = client.get(url)
+        assert r.status_code == 200, url
+        ctype = r.headers["content-type"]
+        if url.endswith(("js", "mjs")):
+            assert "javascript" in ctype, url
+        elif url.endswith(".css"):
+            assert "css" in ctype, url
+        assert r.headers.get("x-content-type-options") == "nosniff"
+    for bad in ("/assets/../http.py", "/assets/%2e%2e/http.py", "/assets/evil.py",
+                "/assets/..%5chttp.py"):
+        assert client.get(bad).status_code == 404, bad
 
 
 def test_rename_note_moves_and_reindexes(engine):

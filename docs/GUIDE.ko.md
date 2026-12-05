@@ -1,7 +1,9 @@
 # 🍋 Lemory 시작 가이드: 따라오시면 돼요
 
 10분이면 내 옵시디언 볼트가 "물어보면 대답하는 지식창고"가 돼요.
-**전 과정 무료예요.** 무료 API 키 1개면 되고, 카드 등록은 필요 없어요.
+**전 과정 무료로 할 수 있어요.** 검색·기록·가져오기는 키 없이 되고, 답변까지
+무료로 받으려면 Gemini 무료 API 키 1개면 돼요(카드 등록 필요 없음).
+Claude 키(`ANTHROPIC_API_KEY`)가 있으면 그게 먼저 쓰여요.
 
 ---
 
@@ -9,9 +11,9 @@
 
 | 필요한 것 | 확인 방법 |
 |---|---|
-| Python 3.10 이상 | 터미널에서 `python3 --version` |
-| 옵시디언 볼트 (`.md` 파일이 든 폴더면 돼요) | 경로만 알면 돼요. 예: `~/Documents/MyVault` |
-| Gemini 무료 API 키 (2분이면 발급, 아래에서 안내) | - |
+| Python 3.11 이상 | 터미널에서 `python3 --version` |
+| 옵시디언 볼트 (`.md` 파일이 든 폴더면 돼요) | 경로만 알면 돼요. 예: `~/Documents/MyVault` · 없으면 `lemory up`이 새로 만들어 줘요 |
+| (선택) 답변용 키: Gemini 무료 키(2분이면 발급, 아래에서 안내) 또는 Claude 키 | 검색만 쓸 거면 필요 없어요 |
 
 > 옵시디언을 안 써도 괜찮아요. 마크다운 파일이 들어 있는 폴더라면 뭐든
 > 볼트로 쓸 수 있어요.
@@ -41,16 +43,22 @@ Lemory가 무료 한도에 맞춰서 알아서 속도를 조절해요.
 ## 3. 설정: 명령 하나면 돼요
 
 ```bash
-lemory up                       # 대화형: 볼트 위치를 묻고 색인까지
-lemory up ~/Obsidian/MyVault    # 질문 없이: 모드 자동 감지 → 색인 → 대시보드
-lemory up ~/Vault --key <KEY>   # Gemini 클라우드 모드
+lemory up                       # 대화형: 볼트 위치를 묻고 콘솔까지
+lemory up ~/Obsidian/MyVault    # 질문 없이: 모드 자동 감지 → 콘솔 열기 → 색인은 백그라운드
+lemory up ~/새볼트 --create     # 폴더가 없으면 묻지 않고 새로 만들기
+lemory up ~/Vault --key <KEY>   # 키 저장: sk-ant-로 시작하면 Claude 키, 그 외는 Gemini 키
 ```
 
-`up`이 알아서 최적 모드를 골라요. Gemini 키가 있으면 클라우드, llama.cpp가
-깔려 있으면 e5-small-ko-v2 임베딩 + Gemma 4 온디바이스 답변, 둘 다 없으면
-검색 전용 로컬이에요. 대화형으로 실행하면 온디바이스 답변을 위한
-`pip install "lemory[llama]"`도 제안해줘요. 번호 메뉴도 마법사도 없어요.
-끝나면 바로:
+`up`이 알아서 모드를 골라요. 키가 없거나 Claude 키만 있으면 검색은 이
+컴퓨터 안의 e5-small-ko-v2 임베딩으로 돌아요(모델을 받는 동안엔 키워드
+검색으로 먼저 시작해요). Gemini·OpenAI 키가 있고 `provider`를 정하지 않았으면
+0.3.0처럼 임베딩도 그 클라우드를 써요. 답변 모델은 이 순서로 찾아요: Claude 키(`ANTHROPIC_API_KEY`) → Gemini 키 →
+OpenAI 키 → `openai_base_url`로 연결한 Ollama·LM Studio 같은 로컬 서버 →
+llama.cpp가 깔려 있으면 온디바이스 Gemma 4. 아무것도 없으면 검색 전용이에요.
+대화형으로 실행하면 `pip install "lemory[llama]"`를 제안하는데, 기본 답은
+"아니요"예요(빌드가 오래 걸리거나 컴파일러가 필요할 수 있고, Windows용
+미리 빌드된 패키지가 없어요). 번호 메뉴도 마법사도 없어요. 이미 실행 중이면
+새로 띄우지 않고 콘솔 주소만 알려 줘요. 끝나면 바로:
 
 ```bash
 lemory ask "지난주 회의에서 뭐 결정했지?"
@@ -68,17 +76,20 @@ lemory ask "지난주 회의에서 뭐 결정했지?"
 ```bash
 lemory up ~/Obsidian/MyVault      # 설정 + 첫 색인 + 서버까지 한 번에
 ```
-키가 없어도 로컬 임베딩으로 바로 검색돼요. 답변(ask)까지 원하면 llama.cpp가
-있을 때 **온디바이스 Gemma 4**(키 불필요)가 기본으로 잡히고, `--key <KEY>`를
-주면 Gemini를 써요.
+키가 없어도 로컬 임베딩으로 바로 검색돼요. 답변(ask)까지 원하면
+`ANTHROPIC_API_KEY`를 넣거나(Claude Haiku), `--key <KEY>`로 Gemini 키를
+저장하거나, Ollama·LM Studio를 `openai_base_url`로 연결하거나, llama.cpp가
+있으면 **온디바이스 Gemma 4**(키 불필요)가 잡혀요.
 
 **② 계속 켜두기 (추천: 상시 백엔드)**
 ```bash
 lemory serve                       # http://127.0.0.1:8377
 ```
-- 브라우저에서 웹 콘솔이 열려요. **현황**(노트/청크/그래프, 원클릭 재색인) ·
-  **지식**(폴더 탐색, 백링크) · **검색**(출처 달린 답변) · **설정**. <kbd>⌘K</kbd>로
-  어디서든 점프할 수 있어요.
+- 브라우저에서 웹 콘솔이 열려요. **오늘**(일지와 브리핑) · **받은함**(빠른
+  기록·웹 클립·가져온 문서 정리) · **노트**(폴더 탐색, 편집, 백링크) ·
+  **묻기**(출처 달린 답변) · **복습** · **기억** · **그래프** · **설정**.
+  <kbd>⌘K</kbd>로 어디서든 찾고 이동하고, <kbd>⌘J</kbd>로 빠르게 기록하고,
+  <kbd>?</kbd>로 단축키를 볼 수 있어요. 처음 켜면 색인 진행률이 보여요.
 - **켜둔 동안 노트를 고치면 몇 초 안에 자동으로 다시 색인돼요.** 수동 색인이
   필요 없어요.
 - **언제 켜둬야 하나요?** 옵시디언 플러그인, 웹 대시보드, REST를 쓸 때요.
@@ -101,6 +112,23 @@ lemory search "결제 정책" · lemory recent · lemory remember "..."
 ```bash
 claude mcp add lemory -- lemory mcp --vault ~/Obsidian/MyVault --client claude-code
 ```
+`serve`가 켜져 있으면 HTTP를 지원하는 MCP 클라이언트는
+`http://127.0.0.1:8377/mcp`로 붙어도 돼요(`mcp` extra 필요).
+
+**⑤ 매일 쓰는 기능 (0.4.0)**
+```bash
+lemory today                               # 오늘 브리핑 (--open: 오늘 일지 만들기)
+lemory capture "떠오른 생각"                # 받은함에 한 줄
+lemory capture --url https://...           # 웹 페이지 본문을 받은함에
+lemory import kakao "카카오톡 대화.txt"     # 카카오톡 대화 → 날짜별 노트 (--dry-run으로 미리보기)
+lemory import file 보고서.hwpx              # 한글 문서 → 받은함 노트 (.hwp는 pip install "lemory[hwp]")
+lemory review --go                         # 복습 카드를 한 장씩 채점
+lemory grep CUST-0088                      # 원문에서 정확히 찾기 + 줄 번호
+lemory read 회의/주간.md --start 40         # 그 줄부터 읽기
+```
+일지는 `일지/`, 받은함은 `받은함/` 폴더에 평범한 `.md`로 쌓여요
+(`daily_folder`, `inbox_folder`로 바꿀 수 있어요). 카카오톡 대화는 다시
+가져와도 중복되지 않고, 직접 고친 날은 건드리지 않아요.
 
 막히면 `lemory doctor`를 치세요. 지금 상태가 어떤지, 뭘 하면 되는지
 알려줘요.
@@ -350,7 +378,8 @@ lemory status     # 색인 통계
 
 | 증상 | 처방 |
 |---|---|
-| `No API key found` | `.env`나 환경변수에 `GEMINI_API_KEY=...`를 넣으세요. `lemory up --key <KEY>`가 해줘요 |
+| "답변 모델이 없어 검색 결과만 보여 드립니다" / `No API key found` | 검색은 그대로 돼요. 답변까지 원하면 `ANTHROPIC_API_KEY`나 `GEMINI_API_KEY`를 환경변수나 `~/.lemory/env`에 넣으세요(`lemory up --key <KEY>`는 Gemini 키를 저장해줘요). 키 없이 하려면 Ollama·LM Studio를 `openai_base_url`로 연결하세요 |
+| "색인 DB를 다른 Lemory 프로세스가 쓰고 있습니다" | 이미 켜진 서버·데몬을 그대로 쓰거나 끈 뒤 다시 실행하세요(`lemory daemon stop`). 자세한 오류는 `LEMORY_DEBUG=1`을 붙여 실행하면 보여요 |
 | 429 / 잠깐 멈춤 | 무료 한도에 닿았어요. 알아서 기다렸다 재시도해요. 과금 아니에요 |
 | 검색 결과가 이상해요 | `lemory index --full` 후 다시 해보세요. 그래도 이상하면 이슈 남겨주세요 |
 | 콘솔이 안 열려요 | `lemory serve`가 켜져 있는지, 포트 8377이 겹치지 않는지 확인하세요 |

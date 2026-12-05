@@ -73,7 +73,10 @@ def test_concurrent_index_and_search(engine, vault):
 
 
 def test_init_toml_escapes_special_paths(tmp_path, monkeypatch):
-    weird = tmp_path / 'va"ult\\dir'
+    # a double quote is not a legal filename character on Windows · there the
+    # drive-letter backslashes already exercise the TOML escaping
+    import os
+    weird = tmp_path / ("va'ult dir" if os.name == "nt" else 'va"ult\\dir')
     weird.mkdir()
     monkeypatch.chdir(tmp_path)
     from typer.testing import CliRunner

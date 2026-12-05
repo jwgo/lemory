@@ -1,0 +1,450 @@
+/* 그래프 screen + LocalGraph. Semantic tokens only; the canvas reads colours via a probe element. */
+
+/* three classes: beats `.lm-page.is-flush` (height:100%) and the compact-density `.lm-page` padding */
+.lm-page.is-flush.lm-graph {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 560px;
+  padding: 0;
+}
+
+.lm-graph-top {
+  padding: var(--spacing-8) var(--spacing-8) var(--spacing-4);
+  display: grid;
+  gap: var(--spacing-4);
+}
+.lm-graph-top .lm-pagehead {
+  margin-bottom: 0;
+}
+
+.lm-graph-counts {
+  font-variant-numeric: tabular-nums;
+}
+.lm-graph-trunc {
+  color: var(--color-text-secondary);
+}
+
+.lm-graph-toolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  flex-wrap: wrap;
+}
+.lm-graph-search {
+  flex: 1 1 260px;
+  max-width: 420px;
+  display: grid;
+  gap: var(--spacing-1);
+}
+.lm-graph-matchcount {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+/* ---- stage */
+
+.lm-graph-canvasbox {
+  position: relative;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.lm-graph-card {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.lm-graph-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 420px;
+  margin: 0 var(--spacing-8) var(--spacing-8);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background: var(--color-background-surface);
+  overflow: hidden;
+}
+.lm-graph-stage.is-state {
+  display: grid;
+  place-items: center;
+  padding: var(--spacing-6);
+}
+
+.lm-graph-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.lm-graph-canvas:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: -3px;
+  border-radius: var(--radius-container);
+}
+
+.lm-graph-legend,
+.lm-graph-card,
+.lm-graph-fetching,
+.lm-graph-hint {
+  background: color-mix(in srgb, var(--color-background-popover) 94%, transparent);
+  border: 1px solid var(--color-border);
+}
+
+.lm-graph-legend {
+  position: absolute;
+  top: var(--spacing-3);
+  left: var(--spacing-3);
+  max-width: 220px;
+  max-height: calc(100% - var(--spacing-6));
+  overflow: auto;
+  border-radius: var(--radius-element);
+  box-shadow: var(--shadow-low);
+  font-size: var(--font-size-sm);
+}
+.lm-graph-legend summary {
+  cursor: pointer;
+  padding: var(--spacing-1-5) var(--spacing-3);
+  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-medium);
+  border-radius: var(--radius-element);
+}
+.lm-graph-legend summary:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+}
+.lm-graph-legend-body {
+  display: grid;
+  gap: var(--spacing-3);
+  padding: 0 var(--spacing-3) var(--spacing-3);
+}
+.lm-graph-legend-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--spacing-1);
+}
+.lm-graph-legend-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.lm-graph-legend-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lm-graph-legend-n {
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.lm-graph-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-full);
+}
+.lm-graph-shape {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-inline: 6px;
+  background: var(--color-text-secondary);
+}
+.lm-graph-shape.is-ring {
+  border-radius: var(--radius-full);
+  box-shadow: 0 0 0 1.5px var(--color-background-popover), 0 0 0 2.8px var(--color-text-secondary);
+}
+.lm-graph-edgesample {
+  flex: none;
+  color: var(--color-text-secondary);
+}
+
+.lm-graph-zoom {
+  position: absolute;
+  right: var(--spacing-3);
+  bottom: var(--spacing-3);
+  display: grid;
+  gap: var(--spacing-1);
+}
+
+.lm-graph-fetching {
+  position: absolute;
+  top: var(--spacing-3);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: var(--spacing-1) var(--spacing-3);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.lm-graph-hint {
+  position: absolute;
+  left: 50%;
+  bottom: var(--spacing-4);
+  transform: translateX(-50%);
+  margin: 0;
+  max-width: min(420px, calc(100% - 120px));
+  padding: var(--spacing-2) var(--spacing-4);
+  border-radius: var(--radius-element);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
+/* ---- preview card */
+
+.lm-graph-card {
+  position: absolute;
+  top: var(--spacing-3);
+  right: var(--spacing-3);
+  width: min(320px, calc(100% - var(--spacing-6)));
+  max-height: calc(100% - var(--spacing-6));
+  overflow: auto;
+  box-sizing: border-box;
+  padding: var(--spacing-3) var(--spacing-4) var(--spacing-4);
+  border-radius: var(--radius-container);
+  box-shadow: var(--shadow-med);
+  display: grid;
+  gap: var(--spacing-2);
+  animation: lm-graph-card-in 180ms var(--lm-ease, ease-out) both;
+}
+.lm-graph-card:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+}
+@keyframes lm-graph-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+.lm-graph-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  margin-right: calc(var(--spacing-2) * -1);
+}
+.lm-graph-card-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+.lm-graph-card-kind {
+  padding: 0 var(--spacing-1-5);
+  border-radius: var(--radius-full);
+  background: var(--color-background-muted);
+}
+.lm-graph-card-title {
+  font-size: var(--font-size-lg);
+  line-height: 1.35;
+}
+.lm-graph-card-path {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.lm-graph-card-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1) var(--spacing-4);
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+.lm-graph-card-stats div {
+  display: flex;
+  gap: var(--spacing-1-5);
+}
+.lm-graph-card-stats dt {
+  color: var(--color-text-secondary);
+}
+.lm-graph-card-stats dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.lm-graph-card-tags {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1) var(--spacing-2);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+.lm-graph-card-nbrs {
+  display: grid;
+  gap: var(--spacing-1-5);
+  margin-top: var(--spacing-1);
+}
+.lm-graph-card-nbrs .lm-chips {
+  gap: var(--spacing-1-5);
+}
+.lm-graph-card-nbrs .lm-chip {
+  padding: var(--spacing-0-5) var(--spacing-2);
+}
+.lm-graph-card-label {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+.lm-graph-card-more {
+  align-self: center;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+.lm-graph-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+  margin-top: var(--spacing-2);
+}
+
+/* ---- local graph (notes rail) */
+
+.lm-graph-localwrap {
+  position: relative;
+  display: grid;
+  gap: var(--spacing-2);
+}
+.lm-graph-local {
+  position: relative;
+  height: 260px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background: var(--color-background-surface);
+  overflow: hidden;
+}
+.lm-graph-local-foot {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+.lm-graph-local-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-0-5) var(--spacing-3);
+}
+.lm-graph-local-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+.lm-graph-local-more {
+  flex: none;
+  color: var(--color-text-accent);
+  text-decoration: none;
+  border-radius: var(--radius-inner);
+}
+@media (hover: hover) {
+  .lm-graph-local-more:hover {
+    text-decoration: underline;
+  }
+}
+.lm-graph-local-more:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: 2px;
+}
+.lm-graph-local-empty {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+/* keyboard alternative: hidden until a button inside it gets focus */
+.lm-graph-local-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.lm-graph-local-list:focus-within {
+  position: static;
+  width: auto;
+  height: auto;
+  clip: auto;
+  white-space: normal;
+  display: grid;
+  gap: var(--spacing-0-5);
+}
+.lm-graph-local-list button {
+  font: inherit;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+  background: none;
+  border: 0;
+  padding: var(--spacing-1) var(--spacing-2);
+  text-align: start;
+  border-radius: var(--radius-inner);
+  cursor: pointer;
+}
+.lm-graph-local-list button:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+}
+
+/* ---- small screens */
+
+@media (max-width: 767px) {
+  .lm-page.is-flush.lm-graph {
+    height: calc(100dvh - 56px);
+    min-height: 480px;
+  }
+  .lm-graph-top {
+    padding: var(--spacing-5) var(--spacing-4) var(--spacing-3);
+    gap: var(--spacing-3);
+  }
+  .lm-graph-stage {
+    margin: 0 var(--spacing-2) var(--spacing-2);
+    min-height: 320px;
+  }
+  .lm-graph-search {
+    max-width: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .lm-graph-card {
+    top: auto;
+    left: var(--spacing-2);
+    right: var(--spacing-2);
+    bottom: var(--spacing-2);
+    width: auto;
+    max-height: 62%;
+  }
+  .lm-graph-zoom {
+    top: var(--spacing-3);
+    bottom: auto;
+  }
+  .lm-graph-legend {
+    max-width: calc(100% - 72px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lm-graph-card {
+    animation: none;
+  }
+}

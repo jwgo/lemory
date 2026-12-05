@@ -1,0 +1,437 @@
+/* 받은함 — capture on top, a calm queue of cards below */
+
+.lm-inbox {
+  max-width: 880px;
+  margin-inline: auto;
+}
+
+/* ------------------------------------------------------------ capture */
+
+.lm-inbox-capture {
+  display: grid;
+  gap: var(--spacing-2);
+  margin-block: var(--spacing-6) var(--spacing-8);
+  padding: var(--spacing-3);
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+}
+
+.lm-inbox-capture-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2) var(--spacing-3);
+  flex-wrap: wrap;
+}
+
+.lm-inbox-capture-buttons {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  flex-wrap: wrap;
+  margin-inline-start: auto;
+}
+
+.lm-inbox-filebtn {
+  display: inline-flex;
+  border-radius: var(--radius-element);
+}
+
+.lm-inbox-filebtn.is-attention {
+  animation: lm-inbox-attention 1.2s ease-in-out 2;
+}
+
+@keyframes lm-inbox-attention {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  50% {
+    box-shadow: 0 0 0 4px var(--color-accent-muted);
+  }
+}
+
+.lm-inbox-problem {
+  margin-block-end: var(--spacing-6);
+}
+
+/* -------------------------------------------------------------- queue */
+
+.lm-inbox-hint {
+  margin: 0 0 var(--spacing-3);
+}
+
+.lm-inbox-hint kbd {
+  font-family: var(--font-family-code);
+  font-size: 0.85em;
+  padding: 0 var(--spacing-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-inner);
+  background: var(--color-background-muted);
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .lm-inbox-hint {
+    display: none;
+  }
+}
+
+.lm-inbox-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--spacing-3);
+}
+
+.lm-inbox-item {
+  display: grid;
+  gap: var(--spacing-2);
+  min-width: 0;
+  padding: var(--spacing-4) var(--spacing-5);
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  cursor: default;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    background-color 160ms ease;
+  animation: lm-inbox-in 220ms var(--lm-ease, ease) both;
+}
+
+@keyframes lm-inbox-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.lm-inbox-item:not(.is-active) {
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .lm-inbox-item:not(.is-active):hover {
+    border-color: var(--color-border-emphasized);
+  }
+}
+
+.lm-inbox-item.is-active {
+  border-color: var(--color-border-emphasized);
+  box-shadow:
+    inset 3px 0 0 var(--color-accent),
+    var(--shadow-low);
+}
+
+.lm-inbox-item:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: 2px;
+}
+
+.lm-inbox-item-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  flex-wrap: wrap;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.lm-inbox-item-title {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+
+.lm-inbox-url {
+  min-width: 0;
+}
+
+.lm-inbox-snippet {
+  margin: 0;
+  max-width: var(--lm-read-width);
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.lm-inbox-full {
+  max-width: var(--lm-read-width);
+  max-height: 60vh;
+  overflow: auto;
+  padding: var(--spacing-3) var(--spacing-4);
+  background: var(--color-background-surface);
+  border-radius: var(--radius-element);
+}
+
+.lm-inbox-full.is-loading {
+  min-height: 120px;
+  background: var(--color-background-muted);
+}
+
+.lm-inbox-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1) var(--spacing-3);
+  flex-wrap: wrap;
+  color: var(--color-text-secondary);
+}
+
+.lm-inbox-summary > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+.lm-inbox-nofolder {
+  color: var(--color-text-warning);
+}
+
+.lm-inbox-tag {
+  color: var(--color-text-accent);
+}
+
+/* ------------------------------------------------------------- editor */
+
+.lm-inbox-editor {
+  display: grid;
+  gap: var(--spacing-4);
+  padding-block-start: var(--spacing-3);
+  margin-block-start: var(--spacing-1);
+  border-top: 1px dashed var(--color-border);
+}
+
+.lm-inbox-dup {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+  color: var(--color-text-warning);
+  line-height: 1.5;
+}
+
+.lm-inbox-dup > svg,
+.lm-inbox-dup > span:first-child {
+  flex: none;
+  margin-top: 2px;
+}
+
+.lm-inbox-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--spacing-4);
+  align-items: start;
+}
+
+.lm-inbox-tags {
+  display: grid;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+
+.lm-inbox-newfolder {
+  display: grid;
+  gap: var(--spacing-1);
+  justify-items: start;
+}
+
+.lm-inbox-links {
+  display: grid;
+  gap: var(--spacing-2);
+}
+
+.lm-inbox-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2) var(--spacing-3);
+  flex-wrap: wrap;
+}
+
+.lm-inbox-target {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lm-inbox-buttons {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  flex-wrap: wrap;
+  margin-inline-start: auto;
+}
+
+.lm-inbox-empty {
+  padding-block: var(--spacing-8);
+}
+
+.lm-inbox-toast-link {
+  margin-inline-start: var(--spacing-1);
+  color: var(--color-text-accent);
+  font-weight: var(--font-weight-medium);
+}
+
+/* --------------------------------------------------------- drop overlay */
+
+.lm-inbox-drop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: var(--spacing-6);
+  pointer-events: none;
+  background: color-mix(in srgb, var(--color-background-body) 72%, transparent);
+  animation: lm-inbox-fade 140ms ease both;
+}
+
+.lm-inbox-drop-card {
+  display: grid;
+  justify-items: center;
+  gap: var(--spacing-2);
+  max-width: 420px;
+  padding: var(--spacing-8) var(--spacing-10);
+  text-align: center;
+  background: var(--color-background-popover);
+  border: 2px dashed var(--color-border-emphasized);
+  border-radius: var(--radius-container);
+  box-shadow: var(--shadow-med);
+}
+
+.lm-inbox-drop-title {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+@keyframes lm-inbox-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* --------------------------------------------------------- kakao dialog */
+
+.lm-inbox-kakao-pick,
+.lm-inbox-kakao {
+  display: grid;
+  gap: var(--spacing-4);
+}
+
+.lm-inbox-kakao-tips {
+  margin: 0;
+  padding-inline-start: var(--spacing-5);
+  display: grid;
+  gap: var(--spacing-1);
+  line-height: 1.55;
+}
+
+.lm-inbox-kakao-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--spacing-4);
+  align-items: start;
+}
+
+.lm-inbox-kakao-loading {
+  display: grid;
+  place-items: center;
+  min-height: 140px;
+}
+
+.lm-inbox-kakao-preview {
+  display: grid;
+  gap: var(--spacing-4);
+  padding: var(--spacing-4);
+  background: var(--color-background-surface);
+  border-radius: var(--radius-element);
+  transition: opacity 160ms ease;
+}
+
+.lm-inbox-kakao-preview.is-stale {
+  opacity: 0.6;
+}
+
+.lm-inbox-path {
+  overflow-wrap: anywhere;
+}
+
+.lm-inbox-kakao-samples {
+  display: grid;
+  gap: var(--spacing-2);
+}
+
+.lm-inbox-kakao-samples ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--spacing-2);
+}
+
+.lm-inbox-kakao-samples li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-1) var(--spacing-2);
+  flex-wrap: wrap;
+  line-height: 1.5;
+}
+
+.lm-inbox-kakao-who {
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.lm-inbox-kakao-said {
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.lm-inbox-banner-actions {
+  display: flex;
+  gap: var(--spacing-1);
+  flex-wrap: wrap;
+}
+
+/* ------------------------------------------------------------- narrow */
+
+@media (max-width: 640px) {
+  .lm-inbox-item {
+    padding: var(--spacing-3) var(--spacing-3);
+  }
+  .lm-inbox-fields,
+  .lm-inbox-kakao-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lm-inbox-capture {
+    margin-block: var(--spacing-4) var(--spacing-6);
+  }
+  .lm-inbox-buttons {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lm-inbox-item,
+  .lm-inbox-drop,
+  .lm-inbox-filebtn.is-attention {
+    animation: none;
+  }
+  .lm-inbox-item,
+  .lm-inbox-kakao-preview {
+    transition: none;
+  }
+}
