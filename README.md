@@ -217,8 +217,10 @@ Claude(기본 Haiku)가, 없으면 Gemini(`--key <KEY>`로 저장)나 OpenAI 키
 `openai_base_url`로 연결한 Ollama·LM Studio 같은 로컬 서버, 또는
 `pip install "lemory[llama]"`로 설치한 온디바이스 Gemma 4가 답합니다
 (llama-cpp-python은 Windows용 미리 빌드된 패키지가 없어 Windows에서는 로컬
-서버 쪽이 쉽습니다). 아무것도 없으면 `ask`는 근거 노트를 보여 줍니다. 모델과
-검색 설정은 콘솔 **설정**에서 바꿉니다.
+서버 쪽이 쉽습니다). 키 없이 쓰려면 Ollama나 LM Studio를 켜고 콘솔
+**설정 › 모델 › 답변 연결**에서 주소를 넣고 '연결 시험'을 누르면 됩니다.
+재시작 없이 바로 답변이 켜집니다. 아무것도 없으면 `ask`는 근거 노트를
+보여 줍니다. 모델과 검색 설정은 콘솔 **설정**에서 바꿉니다.
 
 그다음에는 **`lemory daemon start` 한 줄로 켜두면 됩니다** (터미널 닫아도
 유지 · `status`/`logs`/`stop`으로 관리, 죽은 pidfile 자동 정리).

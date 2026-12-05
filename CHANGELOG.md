@@ -19,6 +19,33 @@ All notable changes to Lemory. Dates are the merge date of the release.
   local Korean machine translation of EngramaBench (same ids and gold, split
   mirrored on the English set's personas). The translation itself is not
   distributed.
+- **Answers without an API key, set up in the console.** Settings › 모델 ›
+  답변 연결 takes an Ollama or LM Studio address, tests it by listing its
+  models (nothing is generated), and applies it at once: only the answer
+  client is rebuilt, the loaded embedder stays (`POST /api/answer/probe`;
+  `openai_llm_model` is now a console setting). Windows is no longer told to
+  `pip install "lemory[llama]"`, which needs a compiler there. The 묻기
+  screen's "설정에서 연결하기" link now opens that section.
+- **묻기 threads are kept.** Each answered turn is appended to one session
+  note per thread in `chats/` (`<date> 묻기 <id>.md`, same
+  `assistant_log_sessions` toggle), citations turned into wikilinks. ask()
+  never cites those notes (`ask_skip_ask_logs`): an answer must not vouch
+  for itself. Search still finds them.
+- **`[[folder/note]]` links resolve.** Obsidian's path link format now makes
+  graph edges and is no longer reported as a broken link (a trailing path
+  two notes share resolves to neither).
+- **One `lemory doctor`.** Two commands had the same name and the fuller one
+  was never reached; they are merged (vault, index integrity, search probe,
+  FTS5, embedder, Kiwi, answer model). It no longer sends a billed "ping" to
+  the answer model; it reads who answers instead.
+- **Rename aliases.** A stated rename ("renaming the product from X to Y",
+  "Y (formerly X)", "X에서 Y로 이름 변경") lets a query naming one side search
+  the other as a fused variant (`rename_aliases`, on; zero LLM). Retrieval
+  only, dev, same snapshot off → on: HERB nDCG@10 .463 → .498 (person
+  questions .394 → .462); EngramaBench en/ko, LongMemEval en/ko and ko_rag
+  unchanged.
+- 묻기 no longer lists the same note twice with the same excerpt (an
+  index-time metadata chunk is folded into the note's row unless cited).
 
 ## 0.4.0 · 2026-12-05 · Claude answers, a Korean second brain, a rebuilt console, public memory suites
 

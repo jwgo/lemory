@@ -1501,8 +1501,14 @@ titles never appear in the text), so they change nothing there.
   work (the ID-to-name join: a Slack message names `CUST-…`, the entity card
   brings the company), person questions do not: the documents are titled
   with the product's old name, and the one Slack message that announces the
-  rename never reaches the answer context. A rename/alias join at index time
-  would be the generic fix; it is not built.
+  rename never reaches the answer context. Rename aliases
+  (`rename_aliases`, on) now read stated renames from the notes and search
+  the other name as a fused query variant: retrieval only, dev, same
+  snapshot off → on, HERB nDCG@10 .463 → .498, person questions .394 → .462
+  (n=21), while EngramaBench en/ko, LongMemEval en/ko and ko_rag are
+  identical to three decimals. Ranking improves; recall of the person
+  questions' full evidence does not (note recall .256 → .246), so expect
+  person answers to stay weak.
 * **Korean answers trail English on the same evidence** (EngramaBench 0.70
   vs 0.85, see above); the translation is machine-made and the Korean
   temporal questions are the weakest family (0.17).

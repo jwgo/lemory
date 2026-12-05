@@ -229,7 +229,10 @@ Answers (`ask`) need an answer model. With `ANTHROPIC_API_KEY` set, Claude
 one), an OpenAI key, a local Ollama / LM Studio server via
 `openai_base_url`, or on-device Gemma 4 after `pip install "lemory[llama]"`
 (llama-cpp-python has no prebuilt Windows wheels, so on Windows a local
-server is the easy route). With none of these, `ask` shows the
+server is the easy route). Without a key, start Ollama or LM Studio and
+put its address in the console's **설정 › 모델 › 답변 연결** (Settings ›
+Model › Answer connection); "연결 시험" (test) lists its models and saving
+turns answers on without a restart. With none of these, `ask` shows the
 best-matching notes instead. Model and search settings live in the
 console's **설정 Settings**.
 

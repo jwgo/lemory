@@ -544,6 +544,15 @@ class LemoryConfig(BaseSettings):
     # without it the kind named in every message (authors' IDs) took all
     # slots and the customer named once never got a card
     entity_cards_mix_kinds: bool = True
+    # rename aliases (retrieval/renames.py): a stated rename ("renaming the
+    # product from X to Y", "X에서 Y로 이름 변경", "Y (formerly X)") makes a
+    # query naming one side also search the other side as a fused variant.
+    # Measured retrieval-only on dev, same snapshot, off → on: HERB nDCG@10
+    # .463 → .498 (person questions .394 → .462, n=21), and EngramaBench en/ko,
+    # LongMemEval en/ko and ko_rag identical to three decimals (renames are
+    # rare in chat; where they occur, Ebates → Rakuten, the pair is real).
+    rename_aliases: bool = True
+    rename_alias_weight: float = 0.8
     # deep answering ('깊이 묻기', ask --deep): the answer model may request up
     # to deep_rounds rounds of search/grep/read/links before answering; the
     # evidence those actions add is capped at deep_max_chars
