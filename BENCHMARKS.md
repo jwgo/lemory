@@ -1419,8 +1419,9 @@ a ranking.
 * **Dev split**: every number below is on the DEV split, i.e. the same
   questions the 0.4.0 retrieval defaults were tuned on, except EngramaBench,
   which was run for the first time and never tuned on. Each set also has a
-  held-out split (by conversation or source document); it has not been
-  spent.
+  held-out split (by conversation or source document). The held-out halves
+  of EngramaBench (English and Korean) and HERB were spent once, on a frozen
+  tree, and are reported in their own table below; the others are unspent.
 * **Small n**: read the answer numbers as direction. At n=60 the noise is
   roughly ±0.08; at n=14 or 16 a single question moves the score by 0.06
   to 0.07. A re-grade of identical answers flipped 2 of 60.
@@ -1449,6 +1450,34 @@ fabricated answer on an unanswerable question.
 The Korean pooled row was answered on the engine snapshot just before the
 last retrieval changes of this release, which brought every gold session of
 one more question (of the 60) into the answer context; it was not re-run.
+
+### Held-out split, spent once (EngramaBench, EngramaBench Korean, HERB)
+
+The tree was frozen at commit `d4cf35f` (this release, rename aliases
+included) and the held-out halves of three sets were answered and graded
+once, with the protocol above: Haiku answerer at the cloud budget with
+entity cards on, Haiku grader, blind. Nothing was changed after these
+numbers were seen. The held-out halves of LongMemEval, the Korean pooled set
+and BEAM stay unspent.
+
+| set | held-out half | n | accuracy | dev, for comparison |
+|---|---|---|---|---|
+| EngramaBench | the other 3 personas | 90 | **0.83** · adversarial 0.92 (24), cross_space 0.78 (18), emergent_insight 0.50 (12), single_space 1.00 (18), temporal_cross_space 0.83 (18); mean context 12.7k chars | 0.85 (n=60) |
+| EngramaBench, Korean | the same 90 questions, translated | 90 | **0.84** · adversarial 0.96 (24), cross_space 0.83 (18), emergent_insight 0.42 (12), single_space 0.94 (18), temporal_cross_space 0.89 (18); mean context 7.5k chars | 0.70 (n=60) |
+| HERB | held-out source documents | 46 | **0.46** (answerable types 0.44) · company 0.71 (4), content 0.28 (13), person 0.36 (14), pr 0.35 (7), unanswerable 1.00 (7), url 0.50 (1); mean context 19.0k chars | 0.60 (n=14) |
+
+How to read it:
+
+* English EngramaBench holds: 0.85 on dev, 0.83 on held-out.
+* The Korean gap seen on dev (0.70 against 0.85) does not repeat on
+  held-out (0.84 against 0.83). These are other personas and n is small, so
+  read this as "the Korean gap is smaller than dev suggested", not as a fix.
+* HERB falls from 0.60 (n=14) to 0.46 (n=46). The dev figure was
+  optimistic; work material stays the weakest area, and content questions
+  (0.28) are its weakest type on held-out.
+* Emergent-insight questions (connecting facts the notes never state
+  together) are the weakest EngramaBench type in both languages (0.50 and
+  0.42).
 
 For context only: published LongMemEval-S results from memory vendors are
 self-reported and use other answer models and judges (often GPT-4o with the

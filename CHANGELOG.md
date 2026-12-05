@@ -46,6 +46,11 @@ All notable changes to Lemory. Dates are the merge date of the release.
   unchanged.
 - 묻기 no longer lists the same note twice with the same excerpt (an
   index-time metadata chunk is folded into the note's row unless cited).
+- **First held-out numbers.** With the tree frozen at `d4cf35f`, the
+  held-out halves of EngramaBench, its Korean translation and HERB were
+  answered and graded once (Haiku answerer + Haiku grader, self-measured):
+  .83 (n=90), .84 (n=90) and .46 (n=46), against dev .85, .70 and .60.
+  The other held-out halves stay unspent. BENCHMARKS §15.
 
 ## 0.4.0 · 2026-12-05 · Claude answers, a Korean second brain, a rebuilt console, public memory suites
 

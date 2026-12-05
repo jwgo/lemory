@@ -145,9 +145,11 @@ indexing time); Haiku then grades blind with each benchmark's judge prompt.
 No API key was used (both roles ran as Haiku subagents), so read these as
 "Haiku answerer + Haiku grader", graded by a model, not by people. All
 numbers are on the **dev split**, the same questions the 0.4.0 defaults
-were tuned on (EngramaBench excepted: first run, never tuned on). Held-out
-splits exist and are unspent. Small n: read them as direction (roughly
-±0.08 at n=60).
+were tuned on (EngramaBench excepted: first run, never tuned on).
+EngramaBench (English and Korean) and HERB were also run once on their
+held-out questions, on a frozen tree (second table); the other held-out
+splits are unspent. Small n: read them as direction (roughly ±0.08 at
+n=60).
 
 | set | what it is | n | accuracy |
 |---|---|---|---|
@@ -158,19 +160,29 @@ splits exist and are unspent. Small n: read them as direction (roughly
 | BEAM 100K (2025-10) | long single-user chats, ten memory abilities | 16 | **0.64** |
 | HERB (2025-06) | work material: Slack, meetings, PRs, docs | 14 | **0.60** (entity cards on; 0.45 off) |
 
+Held-out (questions never used for tuning, measured once on a frozen tree):
+
+| set | n | accuracy | dev |
+|---|---|---|---|
+| EngramaBench (the other 3 personas) | 90 | **0.83** | 0.85 |
+| EngramaBench, Korean translation | 90 | **0.84** | 0.70 |
+| HERB (the other source documents) | 46 | **0.46** | 0.60 |
+
 Retrieval only (no LLM, dev): Korean pooled LongMemEval note_all@10 0.783 ·
 English LongMemEval 0.950 · ko_rag mrr@10 0.928 · AutoRAG nDCG@10 0.953 ·
 Ko-StrategyQA nDCG@10 0.763 (vector-only edges it there at 0.767). Search
 p50 is about 75 to 105 ms on the 940-session vault.
 
-- **Work material (HERB) is the weak spot.** Entity cards (on by default
-  for a cloud answer model) now get most customer-ID-to-company questions
-  right, but person questions still mostly fail: a product rename is stated
-  in a single message and Lemory does not follow it.
-- **Korean answers trail English (0.70 vs 0.85).** Retrieval @10 is level;
-  the gap is mostly on the answer side (hedged answers).
-- Temporal questions across topics are the weakest conversational family
-  (0.67).
+- **Work material (HERB) is the weak spot**: 0.46 on held-out, below the
+  0.60 dev figure. Entity cards (on by default for a cloud answer model) get
+  most customer-ID-to-company questions right, but more than half of the
+  person and document-content questions still fail.
+- **Korean trailed English on dev (0.70 vs 0.85) but not on held-out (0.84
+  vs 0.83).** Other personas, small n: read it as "the gap is smaller than
+  dev suggested", not as a fix.
+- Questions that connect facts the notes never state together (emergent
+  insight) are the weakest conversational family (held-out 0.50 English,
+  0.42 Korean).
 - Published LongMemEval-S results from memory vendors are self-reported and
   use different answer models and judges; we do not rank these numbers
   against them.
@@ -852,13 +864,13 @@ cloud model, 8 / 14,000 for a local one.
 
 - **The December 2026 numbers are model-graded, dev-split and small-n.**
   Haiku answered and Haiku graded, on the very questions the 0.4.0 defaults
-  were tuned on (EngramaBench excepted); the held-out splits are unspent.
-- **Work material (HERB) is still weak**: entity cards lifted it from 0.45
-  to 0.60 (14 dev questions), but person questions still mostly fail.
-  Lemory does not follow a link stated in one message, such as a product
-  rename.
-- **Temporal questions across topics** are the weakest conversational
-  family (0.67).
+  were tuned on (EngramaBench excepted); only the EngramaBench (English and
+  Korean) and HERB held-out splits have been spent, once.
+- **Work material (HERB) is still weak**: entity cards lifted dev from 0.45
+  to 0.60 (14 questions), but held-out is 0.46 (46 questions); more than
+  half of the person and document-content questions still fail.
+- **Questions that connect facts the notes never state together** are the
+  weakest conversational family (held-out 0.50 English, 0.42 Korean).
 - There is no public Korean long-term-memory QA benchmark, so there is no
   external Korean leaderboard; our Korean answer numbers come from an
   unofficial pooled setting of a machine-translated LongMemEval.
