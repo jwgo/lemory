@@ -526,9 +526,14 @@ Meta의 Astryx 디자인 시스템(`@astryxdesign/*`, MIT) 위에 새로 만들�
   키는 화면에서 받지 않고 환경 변수나 `~/.lemory/env`에서만 읽습니다.
 
 예전 주소(`#/overview`, `#/knowledge`, `#/search`, `#/assistant`,
-`#/health`)는 새 화면으로 넘어갑니다. 아래 스크린샷은 0.3.0 콘솔입니다.
+`#/health`)는 새 화면으로 넘어갑니다. 아래는 가상의 데모 볼트로 찍은 0.4
+콘솔 화면입니다.
 
-<img src="docs/assets/console-knowledge.png" alt="0.3.0 콘솔의 지식 탭: 노트 상세, 로컬 그래프, 관련 노트" width="820">
+<img src="docs/assets/console-notes.png" alt="콘솔 노트 화면: 폴더·태그 탐색, 읽기 모드 노트, 백링크와 나가는 링크" width="820">
+
+| | |
+|---|---|
+| **오늘** 일지, 최근 고친 노트, 자주 찾는 노트<br><img src="docs/assets/console-today.png" width="420"> | **그래프** 폴더별 색, 위키링크와 언급<br><img src="docs/assets/console-graph.png" width="420"> |
 
 ## 파일 vs 행: 개인 지식에는 파일이 이깁니다
 

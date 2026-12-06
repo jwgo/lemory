@@ -564,10 +564,14 @@ shows live index progress.
   environment or `~/.lemory/env`
 
 Old bookmarks (`#/overview`, `#/knowledge`, `#/search`, `#/assistant`,
-`#/health`) redirect to the new screens. The screenshot below is the 0.3.0
-console.
+`#/health`) redirect to the new screens. Below is the 0.4 console on a
+fictional demo vault (the interface is in Korean).
 
-<img src="docs/assets/console-knowledge.png" alt="Knowledge tab of the 0.3.0 console: note detail, local graph, related notes" width="820">
+<img src="docs/assets/console-notes.png" alt="Console notes screen: folders and tags, a note in reading mode, backlinks and outgoing links" width="820">
+
+| | |
+|---|---|
+| **Today**: journal, recently edited, often opened<br><img src="docs/assets/console-today.png" width="420"> | **Graph**: colored by folder, wikilinks and mentions<br><img src="docs/assets/console-graph.png" width="420"> |
 
 ## Files vs rows: why this beats a memory API for personal knowledge
 
