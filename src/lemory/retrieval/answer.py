@@ -164,12 +164,19 @@ STANDING_LABEL = "📌 사용자 지침 (standing instruction / preference the u
 
 # --------------------------------------------------------- context budget
 # auto budgets (cfg.ask_k / cfg.ask_context_chars = 0): a cloud answer model
-# reads 20 chunks / 40k chars, a local or small model 8 / 14k (the old fixed
+# reads 40 chunks / 40k chars, a local or small model 8 / 14k (the old fixed
 # default). Measured with a Haiku answerer (20-60 questions each, directional):
 # 24 chunks instead of 8 moved HERB .24 → .33 and Korean multi-session 0/6 →
 # 2/6, MEME flat, but verbatim-recitation questions went 2/2 → 0/2 · so a
 # question that explicitly asks for exact wording keeps the tight budget.
-CLOUD_BUDGET = (20, 40000)
+# The cloud chunk cap then went 20 → 40: at 20 the chunk cap, not the 40k
+# chars, ended the context (about half the chars used). Gold units in the
+# answer context, dev split, zero LLM: EngramaBench .686 → .788, its Korean
+# translation .622 → .724, HERB gold answer strings 88 → 119 of 155. Haiku
+# answers (dev, paired): HERB .44 → .54 (n=51), Korean EngramaBench .75 →
+# .77 (n=60, flat). About twice the input tokens per cloud answer; the
+# first 20 chunks are unchanged.
+CLOUD_BUDGET = (40, 40000)
 LOCAL_BUDGET = (8, 14000)
 _VERBATIM_RE = re.compile(
     r"verbatim|word[- ]for[- ]word|exact (?:words?|wording|phrasing)"

@@ -4,6 +4,19 @@ All notable changes to Lemory. Dates are the merge date of the release.
 
 ## Unreleased
 
+- **Cloud answers read up to 40 chunks (was 20).** At 20, the chunk cap
+  ended the context before the 40,000-char budget did (about half the
+  chars went unused). The char budget is unchanged, and the first 20 chunks
+  are the same as before. Questions that ask for exact wording, and local
+  models, keep 8 chunks / 14,000 chars. Input tokens per cloud answer
+  roughly double (HERB dev mean context 17.8k → 28.9k chars). Measured
+  after the held-out run, on dev only, with a Haiku answerer and a Haiku
+  grader: HERB (n=51) .44 → .54 (22 better, 11 worse, 18 tie); EngramaBench
+  Korean (n=60) .75 → .77 (3 better, 2 worse), i.e. flat.
+- **List questions are never narrowed.** Widening for list and count
+  questions (`adaptive_list_k`) used to cap the depth at 24 even when the
+  base depth was higher, so a list question could see fewer chunks than a
+  plain lookup. Widening now only ever adds.
 - **Entity cards on for cloud answers.** When a cloud model answers
   (Claude, Gemini, OpenAI's API), a hit that names another note by its exact
   title or ID (`CUST-0079`, a person note) now gets that note appended as a

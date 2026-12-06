@@ -32,6 +32,14 @@ def test_adaptive_k_values():
     assert adaptive_k("List all projects", 8, multiplier=1.0) == 8  # disabled
 
 
+def test_adaptive_k_never_narrows():
+    # a base depth above the cap stays: widening must not cut a list
+    # question below what a single-fact lookup gets
+    assert adaptive_k("Which cities did we visit?", 40, cap=24) == 40
+    assert adaptive_k("우리가 갔던 도시들을 모두 알려줘", 30, cap=24) == 30
+    assert adaptive_k("What is the capital of Peru?", 40, cap=24) == 40
+
+
 def test_ask_widens_for_list_question(engine):
     engine.index()
     calls = {}
@@ -49,9 +57,10 @@ def test_ask_widens_for_list_question(engine):
     assert calls["k"] == 16
     engine.ask("what is the mercury initiative price decision?")
     assert calls["k"] == 8
-    # auto budget for a cloud answerer: 20, widened up to the adaptive cap
+    # auto budget for a cloud answerer: 40, already above the adaptive cap,
+    # so a list question keeps 40 (never narrowed to the cap)
     engine.cfg.ask_k = 0
     engine.ask("what is the mercury initiative price decision?")
-    assert calls["k"] == 20
+    assert calls["k"] == 40
     engine.ask("What projects exist? List all of them")
-    assert calls["k"] == 24
+    assert calls["k"] == 40

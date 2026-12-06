@@ -1407,7 +1407,8 @@ a ranking.
   search, no reranker, no LLM at indexing time.
 * **Answering**: Claude Haiku, one call per question, no agentic search. The
   context is what Lemory's own `ask()` path assembles at the cloud budget
-  (20 chunks / 40,000 chars), under the suite's answer instruction plus the
+  (20 chunks / 40,000 chars at the time; 40 chunks since, see below),
+  under the suite's answer instruction plus the
   advice-tailoring clause the product prompt also carries. This measures
   retrieval + context assembly + one Haiku call, not a `lemory ask` session.
 * **Grading**: Claude Haiku with the suite's judge prompts (the benchmark's
@@ -1456,9 +1457,11 @@ one more question (of the 60) into the answer context; it was not re-run.
 The tree was frozen at commit `d4cf35f` (this release, rename aliases
 included) and the held-out halves of three sets were answered and graded
 once, with the protocol above: Haiku answerer at the cloud budget with
-entity cards on, Haiku grader, blind. Nothing was changed after these
-numbers were seen. The held-out halves of LongMemEval, the Korean pooled set
-and BEAM stay unspent.
+entity cards on, Haiku grader, blind. The numbers below belong to that
+frozen tree (cloud budget 20 chunks). One change was made after they were
+seen: the cloud chunk cap went from 20 to 40 (next subsection). It was
+measured on dev only, so the held-out numbers do not cover it. The held-out
+halves of LongMemEval, the Korean pooled set and BEAM stay unspent.
 
 | set | held-out half | n | accuracy | dev, for comparison |
 |---|---|---|---|---|
@@ -1478,6 +1481,38 @@ How to read it:
 * Emergent-insight questions (connecting facts the notes never state
   together) are the weakest EngramaBench type in both languages (0.50 and
   0.42).
+
+### After the held-out run: 40 chunks for cloud answers (dev only)
+
+At the 20-chunk cloud budget the chunk cap, not the 40,000-char budget,
+ended the context: HERB dev contexts used about half the chars. The cap
+went to 40, and list and count questions are no longer narrowed to 24
+chunks when the base depth is higher. The char budget is unchanged and the
+first 20 chunks are identical. This was decided after the held-out numbers
+above were seen and is measured on the dev split only (HERB dev grown from
+14 to all 51 questions for this). Treat it as a dev result, not a held-out
+one.
+
+Zero-LLM check (gold units in the answer context, dev):
+
+| set | 20 chunks | 40 chunks |
+|---|---|---|
+| EngramaBench | 0.686 | 0.788 |
+| EngramaBench, Korean | 0.622 | 0.724 |
+| HERB, gold answer strings present | 88 / 155 | 119 / 155 |
+
+Answer A/B (Haiku answerer + Haiku grader, blind, paired, dev):
+
+| set | n | 20 chunks | 40 chunks | paired | mean context |
+|---|---|---|---|---|---|
+| HERB | 51 | 0.44 | **0.54** | 22 better / 11 worse / 18 tie | 17.8k → 28.9k chars |
+| EngramaBench, Korean | 60 | 0.75 | 0.77 | 3 better / 2 worse / 55 tie | 7.5k → 15.0k chars |
+
+By HERB type: person 0.22 → 0.45 (21), content 0.58 → 0.64 (14), company
+0.59 → 0.52 (11). The Korean set is flat (inside noise). Cost: about twice
+the input tokens per cloud answer. Questions that ask for exact wording
+keep the tight budget, because a wider context hurt verbatim recitation
+before.
 
 For context only: published LongMemEval-S results from memory vendors are
 self-reported and use other answer models and judges (often GPT-4o with the

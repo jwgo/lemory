@@ -176,7 +176,10 @@ p50 is about 75 to 105 ms on the 940-session vault.
 - **Work material (HERB) is the weak spot**: 0.46 on held-out, below the
   0.60 dev figure. Entity cards (on by default for a cloud answer model) get
   most customer-ID-to-company questions right, but more than half of the
-  person and document-content questions still fail.
+  person and document-content questions still fail. Raising the cloud
+  answer budget from 20 to 40 chunks afterwards moved dev (51 questions)
+  from 0.44 to 0.54. That is a dev measurement taken after the held-out
+  run, so the held-out numbers do not include it.
 - **Korean trailed English on dev (0.70 vs 0.85) but not on held-out (0.84
   vs 0.83).** Other personas, small n: read it as "the gap is smaller than
   dev suggested", not as a fix.
@@ -857,8 +860,9 @@ Search is local and LLM-free: single- to low-double-digit milliseconds on
 small vaults, p50 about 75 to 105 ms on the 940-session vault of the
 December 2026 measurements. One embedding call per query (cached), one
 generation call per `ask()` (more with `--deep`). The answer context is
-sized to the answer model automatically: 20 chunks / 40,000 chars for a
-cloud model, 8 / 14,000 for a local one.
+sized to the answer model automatically: 40 chunks / 40,000 chars for a
+cloud model, 8 / 14,000 for a local one. Questions that ask for exact
+wording get 8 / 14,000.
 
 ## Honesty section
 
@@ -868,7 +872,9 @@ cloud model, 8 / 14,000 for a local one.
   Korean) and HERB held-out splits have been spent, once.
 - **Work material (HERB) is still weak**: entity cards lifted dev from 0.45
   to 0.60 (14 questions), but held-out is 0.46 (46 questions); more than
-  half of the person and document-content questions still fail.
+  half of the person and document-content questions still fail. With 40
+  chunks, dev (51 questions) is 0.44 → 0.54 (measured after the held-out
+  run, dev only).
 - **Questions that connect facts the notes never state together** are the
   weakest conversational family (held-out 0.50 English, 0.42 Korean).
 - There is no public Korean long-term-memory QA benchmark, so there is no
