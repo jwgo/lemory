@@ -135,6 +135,81 @@ def log_assistant_session(engine, messages: list[dict], answer: str,
     return rel
 
 
+ASK_LOG_LABEL = "묻기"  # session notes of the console's 묻기 (ask) threads
+
+
+def is_ask_log(cfg, path: str) -> bool:
+    """A 묻기 session note written by log_ask_turn: `<log folder>/<date> 묻기
+    <id>.md`. Its AI half restates earlier answers, so ask() leaves it out
+    of the evidence (cfg.ask_skip_ask_logs) and search still finds it."""
+    folder = (getattr(cfg, "assistant_log_folder", "") or "chats").strip().strip("/") or "chats"
+    head, _, name = (path or "").replace("\\", "/").rpartition("/")
+    return head in (folder, "chats") and f" {ASK_LOG_LABEL} " in name and name.endswith(".md")
+
+
+def log_ask_turn(engine, session: str, question: str, answer: str,
+                 sources: "list[dict] | None" = None) -> "str | None":
+    """Append one answered 묻기 exchange to its thread's session note.
+
+    The ask thread sends only a clipped window of recent turns as history,
+    so rewriting the note from it (as log_assistant_session does) would drop
+    earlier turns: this appends instead. One note per thread, found by its
+    session id whatever day it was started. [n] citations become wikilinks
+    to their sources, so the note still points at the evidence later. Same
+    toggle and folder as the assistant's session notes."""
+    import time
+
+    cfg = engine.cfg
+    if not getattr(cfg, "assistant_log_sessions", False):
+        return None
+    sid = re.sub(r"[^A-Za-z0-9가-힣-]", "", session or "")[:12]
+    if not sid or not answer.strip() or not question.strip():
+        return None
+    vault = cfg.resolved_vault()
+    folder = (cfg.assistant_log_folder or "chats").strip().strip("/") or "chats"
+    base = vault / folder
+    if not base.resolve().is_relative_to(vault.resolve()):
+        folder, base = "chats", vault / "chats"  # never escape the vault
+    base.mkdir(parents=True, exist_ok=True)
+
+    by_n: dict[int, dict] = {}
+    for s in sources or []:
+        try:
+            by_n[int(s.get("n"))] = s
+        except (TypeError, ValueError):
+            continue
+
+    def _link(m: "re.Match") -> str:
+        s = by_n.get(int(m.group(1)))
+        if not s or not s.get("path"):
+            return m.group(0)
+        target = re.sub(r"\.md$", "", str(s["path"]), flags=re.I)
+        title = re.sub(r"[\[\]|]", " ", str(s.get("title") or target)).strip()
+        return f"[[{target}|{title}]]"
+
+    text = re.sub(r"\[(\d{1,3})\]", _link, answer.strip())
+    turn = f"**나**: {question.strip()}\n\n**AI**: {text}"
+    existing = sorted(base.glob(f"* {ASK_LOG_LABEL} {sid}.md"))
+    if existing:
+        path = existing[0]
+        old = path.read_text(encoding="utf-8").rstrip("\n")
+        if len(old) + len(turn) > MAX_NOTE_CHARS:
+            return None  # a marathon thread stops growing its note
+        path.write_text(f"{old}\n\n{turn}\n", encoding="utf-8")
+    else:
+        now_ts = getattr(engine, "now", time.time)()
+        date = time.strftime("%Y-%m-%d", time.localtime(now_ts))
+        title = f"{date} {ASK_LOG_LABEL} {sid}"
+        path = base / f"{title}.md"
+        path.write_text(
+            f"---\ndate: {date}\nsource: ask\nlemory_generated: true\n"
+            f"tags: [chat-import]\n---\n\n# {title}\n\n{turn[:MAX_NOTE_CHARS]}\n",
+            encoding="utf-8")
+    rel = f"{folder}/{path.name}"
+    engine.index(paths={rel})
+    return rel
+
+
 def import_conversations(engine, file: Path, folder: str = "chats",
                          limit: int | None = None) -> list[str]:
     """Write one Markdown note per conversation. Returns vault-relative paths.

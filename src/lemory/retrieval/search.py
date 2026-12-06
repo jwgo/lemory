@@ -592,6 +592,13 @@ def _search_once(
     if lex_query != query:
         # corrected text repairs the lexical leg only — no extra embedding call
         queries.append((lex_query, 0.9, "bm25"))
+    if mode in ("hybrid", "fast") and getattr(cfg, "rename_aliases", False):
+        # a renamed thing: notes written before the rename use the old name
+        # (retrieval/renames.py · stated renames only, zero LLM)
+        from .renames import alias_variants, rename_pairs
+
+        for variant in alias_variants(lex_query, rename_pairs(store)):
+            queries.append((variant, float(cfg.rename_alias_weight), "both"))
     if use_expand:
         for variant in expand_query(engine, query, cfg.expansion_variants):
             queries.append((variant, 0.6, "both"))

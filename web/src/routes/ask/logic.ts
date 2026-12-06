@@ -169,6 +169,22 @@ export function linkifyCitations(text: string, sources: AskSource[]): string {
   });
 }
 
+/**
+ * The source rows worth showing: a later row of the same note with the same
+ * excerpt (an index-time metadata chunk is displayed with the note's body
+ * text, so it reads as a duplicate) is folded into the first one, unless the
+ * answer cites it. Numbers are kept, so [n] still matches the answer.
+ */
+export function visibleSources<S extends {n: number; path: string; snippet?: string}>(sources: S[], cited: number[] = []): S[] {
+  const seen = new Set<string>();
+  return sources.filter((s) => {
+    const key = `${s.path}\u0000${(s.snippet ?? '').trim()}`;
+    if (seen.has(key) && !cited.includes(s.n)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 // ---------------------------------------------------------------- history
 
 export type HistoryMsg = {role: 'user' | 'assistant'; content: string};

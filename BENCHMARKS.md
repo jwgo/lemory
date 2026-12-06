@@ -1407,7 +1407,8 @@ a ranking.
   search, no reranker, no LLM at indexing time.
 * **Answering**: Claude Haiku, one call per question, no agentic search. The
   context is what Lemory's own `ask()` path assembles at the cloud budget
-  (20 chunks / 40,000 chars), under the suite's answer instruction plus the
+  (20 chunks / 40,000 chars at the time; 40 chunks since, see below),
+  under the suite's answer instruction plus the
   advice-tailoring clause the product prompt also carries. This measures
   retrieval + context assembly + one Haiku call, not a `lemory ask` session.
 * **Grading**: Claude Haiku with the suite's judge prompts (the benchmark's
@@ -1419,8 +1420,9 @@ a ranking.
 * **Dev split**: every number below is on the DEV split, i.e. the same
   questions the 0.4.0 retrieval defaults were tuned on, except EngramaBench,
   which was run for the first time and never tuned on. Each set also has a
-  held-out split (by conversation or source document); it has not been
-  spent.
+  held-out split (by conversation or source document). The held-out halves
+  of EngramaBench (English and Korean) and HERB were spent once, on a frozen
+  tree, and are reported in their own table below; the others are unspent.
 * **Small n**: read the answer numbers as direction. At n=60 the noise is
   roughly ±0.08; at n=14 or 16 a single question moves the score by 0.06
   to 0.07. A re-grade of identical answers flipped 2 of 60.
@@ -1432,12 +1434,85 @@ a ranking.
 | LongMemEval-S (English, 2024) | per-question history of about 50 chat sessions | 60 | **0.90** · knowledge-update 1.00 (9), multi-session 0.88 (17), single-session-assistant 0.67 (6), single-session-preference 0.75 (4), single-session-user 1.00 (8), temporal-reasoning 0.94 (16); mean context 18.6k chars |
 | LongMemEval, Korean translation, pooled vault | all 940 sessions of all questions in ONE vault (harder than the official per-question setting) | 60 | **0.78 to 0.83** across two answer-instruction variants; the same answerer handed the gold sessions (oracle) reaches 0.85 to 0.88, the ceiling for one Haiku call |
 | EngramaBench (2026-04, MIT) | 5 personas × 20 conversations; dev = 2 personas; first run, never tuned on | 60 | **0.85** · adversarial 1.00 (16), cross_space 0.92 (12), emergent_insight 0.75 (8), single_space 0.83 (12), temporal_cross_space 0.67 (12); mean context 13.0k chars |
+| EngramaBench, Korean (machine translation, 2026-12) | the same 60 questions and gold, conversations and questions translated by Haiku | 60 | **0.70** (English 0.85) · adversarial 0.94 (16), cross_space 0.92 (12), emergent_insight 0.38 (8), single_space 0.92 (12), temporal_cross_space 0.17 (12); mean context 7.5k chars |
 | BEAM 100K (2025-10) | long single-user chats, ten memory abilities | 16 | **0.64** (the previous engine snapshot in the same grading pass: 0.56; 5 better / 2 worse / 9 tie, inside noise) |
-| HERB (2025-06) | enterprise work material: Slack, meetings, PRs, docs | 14 | **0.38 to 0.43** overall; the answerable types average 0.26 to 0.31 |
+| HERB (2025-06) | enterprise work material: Slack, meetings, PRs, docs | 14 | **0.60** with entity cards (same pass without: 0.45; 5 better / 3 worse / 6 tie) · company 0.70 (4, was 0.00), content 0.80 (3), person 0.04 (4), unanswerable 1.00 (3) |
+
+The Korean EngramaBench gap is mostly on the answer side, not retrieval: the
+gold turns that reach the answer context are nearly the same (97 of 156 in
+Korean vs 102 of 156 in English, about 20 blocks per question either way),
+and 7 of the 10 questions only the Korean run missed had as much evidence
+as the English run. Korean answers hedge more ("the notes don't state the
+link"), and one or two misses look like grader strictness. A clause telling
+the answerer to answer first and caveat after was tried and not adopted:
+Korean 0.70 → 0.73, but English 0.85 → 0.82 and HERB 0.60 → 0.58 with one
+fabricated answer on an unanswerable question.
 
 The Korean pooled row was answered on the engine snapshot just before the
 last retrieval changes of this release, which brought every gold session of
 one more question (of the 60) into the answer context; it was not re-run.
+
+### Held-out split, spent once (EngramaBench, EngramaBench Korean, HERB)
+
+The tree was frozen at commit `d4cf35f` (this release, rename aliases
+included) and the held-out halves of three sets were answered and graded
+once, with the protocol above: Haiku answerer at the cloud budget with
+entity cards on, Haiku grader, blind. The numbers below belong to that
+frozen tree (cloud budget 20 chunks). One change was made after they were
+seen: the cloud chunk cap went from 20 to 40 (next subsection). It was
+measured on dev only, so the held-out numbers do not cover it. The held-out
+halves of LongMemEval, the Korean pooled set and BEAM stay unspent.
+
+| set | held-out half | n | accuracy | dev, for comparison |
+|---|---|---|---|---|
+| EngramaBench | the other 3 personas | 90 | **0.83** · adversarial 0.92 (24), cross_space 0.78 (18), emergent_insight 0.50 (12), single_space 1.00 (18), temporal_cross_space 0.83 (18); mean context 12.7k chars | 0.85 (n=60) |
+| EngramaBench, Korean | the same 90 questions, translated | 90 | **0.84** · adversarial 0.96 (24), cross_space 0.83 (18), emergent_insight 0.42 (12), single_space 0.94 (18), temporal_cross_space 0.89 (18); mean context 7.5k chars | 0.70 (n=60) |
+| HERB | held-out source documents | 46 | **0.46** (answerable types 0.44) · company 0.71 (4), content 0.28 (13), person 0.36 (14), pr 0.35 (7), unanswerable 1.00 (7), url 0.50 (1); mean context 19.0k chars | 0.60 (n=14) |
+
+How to read it:
+
+* English EngramaBench holds: 0.85 on dev, 0.83 on held-out.
+* The Korean gap seen on dev (0.70 against 0.85) does not repeat on
+  held-out (0.84 against 0.83). These are other personas and n is small, so
+  read this as "the Korean gap is smaller than dev suggested", not as a fix.
+* HERB falls from 0.60 (n=14) to 0.46 (n=46). The dev figure was
+  optimistic; work material stays the weakest area, and content questions
+  (0.28) are its weakest type on held-out.
+* Emergent-insight questions (connecting facts the notes never state
+  together) are the weakest EngramaBench type in both languages (0.50 and
+  0.42).
+
+### After the held-out run: 40 chunks for cloud answers (dev only)
+
+At the 20-chunk cloud budget the chunk cap, not the 40,000-char budget,
+ended the context: HERB dev contexts used about half the chars. The cap
+went to 40, and list and count questions are no longer narrowed to 24
+chunks when the base depth is higher. The char budget is unchanged and the
+first 20 chunks are identical. This was decided after the held-out numbers
+above were seen and is measured on the dev split only (HERB dev grown from
+14 to all 51 questions for this). Treat it as a dev result, not a held-out
+one.
+
+Zero-LLM check (gold units in the answer context, dev):
+
+| set | 20 chunks | 40 chunks |
+|---|---|---|
+| EngramaBench | 0.686 | 0.788 |
+| EngramaBench, Korean | 0.622 | 0.724 |
+| HERB, gold answer strings present | 88 / 155 | 119 / 155 |
+
+Answer A/B (Haiku answerer + Haiku grader, blind, paired, dev):
+
+| set | n | 20 chunks | 40 chunks | paired | mean context |
+|---|---|---|---|---|---|
+| HERB | 51 | 0.44 | **0.54** | 22 better / 11 worse / 18 tie | 17.8k → 28.9k chars |
+| EngramaBench, Korean | 60 | 0.75 | 0.77 | 3 better / 2 worse / 55 tie | 7.5k → 15.0k chars |
+
+By HERB type: person 0.22 → 0.45 (21), content 0.58 → 0.64 (14), company
+0.59 → 0.52 (11). The Korean set is flat (inside noise). Cost: about twice
+the input tokens per cloud answer. Questions that ask for exact wording
+keep the tight budget, because a wider context hurt verbatim recitation
+before.
 
 For context only: published LongMemEval-S results from memory vendors are
 self-reported and use other answer models and judges (often GPT-4o with the
@@ -1466,6 +1541,8 @@ tuning, which is not in the repository yet.
 | Ko-StrategyQA | 296 | nDCG@10 | 0.763 | **0.767** | 0.595 |
 | EngramaBench (answerable) | 44 | note_all@10 / @20 | **0.636 / 0.909** | 0.591 / 0.841 | 0.500 / 0.795 |
 | | | note_recall@10 | **0.844** | 0.813 | 0.798 |
+| EngramaBench, Korean (answerable) | 44 | note_all@10 / @20 | **0.636 / 0.750** | 0.614 / 0.727 | 0.477 / 0.682 |
+| | | note_recall@10 / unit_recall@10 | **0.843 / 0.491** | 0.834 / 0.476 | 0.734 / 0.290 |
 
 Search latency p50 on the laptop used: about 75 to 105 ms on the 940-session
 Korean vault and the LongMemEval vaults, 17 ms on a 20-note EngramaBench
@@ -1476,16 +1553,29 @@ not ahead of vector-only.
 Every current default was confirmed by switching it off on the same dev
 sets (dev again, so this guards against dead weight, not against
 overfitting). Options that did not win stay off: deterministic multi-query, the
-Kiwi morpheme leg (`lemory[ko]`), entity cards, and the ONNX cross-encoder
-reranker (mixed: more gold notes on the Korean set, fewer evidence turns on
-both, at roughly 80x the CPU latency).
+Kiwi morpheme leg (`lemory[ko]`), and the ONNX cross-encoder reranker (mixed:
+more gold notes on the Korean set, fewer evidence turns on both, at roughly
+80x the CPU latency). Entity cards are on when a cloud model answers, after
+the HERB result above; on the conversational sets no card fired (session
+titles never appear in the text), so they change nothing there.
 
 ### What is weak, plainly
 
-* **Work material (HERB) is the weak spot.** Questions about companies and
-  people mostly fail: the answer needs an ID-to-name join across artifacts
-  (a Slack message names `CUST-…`, the name lives in a directory entry).
-  Entity cards were built for this and did not yet show an answer gain.
+* **Work material (HERB) is still the weak spot.** Company questions now
+  work (the ID-to-name join: a Slack message names `CUST-…`, the entity card
+  brings the company), person questions do not: the documents are titled
+  with the product's old name, and the one Slack message that announces the
+  rename never reaches the answer context. Rename aliases
+  (`rename_aliases`, on) now read stated renames from the notes and search
+  the other name as a fused query variant: retrieval only, dev, same
+  snapshot off → on, HERB nDCG@10 .463 → .498, person questions .394 → .462
+  (n=21), while EngramaBench en/ko, LongMemEval en/ko and ko_rag are
+  identical to three decimals. Ranking improves; recall of the person
+  questions' full evidence does not (note recall .256 → .246), so expect
+  person answers to stay weak.
+* **Korean answers trail English on the same evidence** (EngramaBench 0.70
+  vs 0.85, see above); the translation is machine-made and the Korean
+  temporal questions are the weakest family (0.17).
 * **Temporal questions across topics** are the weakest conversational
   family (EngramaBench temporal_cross_space 0.67).
 * **Korean pooled**: the gap between 0.78 to 0.83 and the 0.85 to 0.88
@@ -1510,7 +1600,9 @@ only the loaders and id manifests (`benchmarks/suite2026/manifests/`, with
 source, revision and file hashes). Several sets are non-commercial: HERB and
 LoCoMo are CC BY-NC 4.0. EngramaBench and AutoRAG are MIT; Ko-StrategyQA
 carries no licence tag (translated from MIT StrategyQA) and is for local
-evaluation only. Check each set's own terms before use.
+evaluation only. The Korean EngramaBench is a local machine translation
+(Haiku) of the MIT set; it is not distributed, and the translation step is
+not in the repository yet. Check each set's own terms before use.
 
 ### Reproduce
 

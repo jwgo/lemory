@@ -52,9 +52,9 @@ def answer_setup_hint() -> str:
     import sys
 
     keys = f"{ANSWER_KEY_ENV_VARS[0]}(또는 {'·'.join(ANSWER_KEY_ENV_VARS[1:])})"
-    local = ("Ollama·LM Studio 같은 로컬 서버를 openai_base_url로 연결하면"
+    local = ("Ollama·LM Studio 같은 로컬 서버를 설정의 '모델 › 답변 연결'에서 연결하면"
              if sys.platform == "win32" else
-             "Ollama·LM Studio 같은 로컬 서버를 openai_base_url로 연결하거나 "
+             "Ollama·LM Studio 같은 로컬 서버를 설정의 '모델 › 답변 연결'에서 연결하거나 "
              "pip install \"lemory[llama]\"로 온디바이스 모델을 설치하면")
     return (f"답변 모델이 없어 검색 결과만 보여 드립니다. {keys}를 설정하거나, "
             f"{local} 답변이 켜집니다. 검색·기록·가져오기는 지금도 됩니다.")
@@ -115,6 +115,10 @@ class LemoryConfig(BaseSettings):
     # conversations stay ephemeral.
     assistant_log_sessions: bool = True
     assistant_log_folder: str = "chats"
+    # 묻기 threads are logged too (one appended note per thread); their AI
+    # half restates past answers, so ask() never cites them as evidence
+    # (an answer must not vouch for itself). Search still finds them.
+    ask_skip_ask_logs: bool = True
     assistant_tts_voice: str = "f4"          # Supertonic voice (f1-f5, m1-m5) for spoken answers
     assistant_tts_pitch: float = 3.0         # semitones up: +3 ≈ cute/bright tone (0 = natural)
 
@@ -524,12 +528,31 @@ class LemoryConfig(BaseSettings):
     # its exact title/alias (an ID like CUST-0088, a person note) gets that
     # note's title + key properties + opening lines appended as a labelled
     # card when the note is not already in the context. Own budget share of
-    # the context, never displaces a primary hit. Off by default: on dev
-    # sets it only lifted gold-string presence for a few lookup questions
-    # (no LLM-judged answer quality yet), at ~+35% context on local budgets.
+    # the context, never displaces a primary hit. entity_cards = on for every
+    # answer model; entity_cards_cloud = on whenever a cloud model answers
+    # (the 40k cloud budget absorbs the cards). Measured on HERB dev with a
+    # Haiku answerer + grader (n=14, directional): cards with kind
+    # interleaving and 24 slots moved the answer score .45 -> .60, company
+    # questions 0/4 -> .70 (the customer card carries the company), others
+    # within noise; on chat vaults (EngramaBench, lme_ko) no card fired.
+    # Local budgets stay off: ~+35% context at 14k chars, not measured.
     entity_cards: bool = False
+    entity_cards_cloud: bool = True
     entity_cards_share: float = 0.15
-    entity_cards_max: int = 8
+    entity_cards_max: int = 24
+    # round-robin card slots across note folders (people/, customers/ …):
+    # without it the kind named in every message (authors' IDs) took all
+    # slots and the customer named once never got a card
+    entity_cards_mix_kinds: bool = True
+    # rename aliases (retrieval/renames.py): a stated rename ("renaming the
+    # product from X to Y", "X에서 Y로 이름 변경", "Y (formerly X)") makes a
+    # query naming one side also search the other side as a fused variant.
+    # Measured retrieval-only on dev, same snapshot, off → on: HERB nDCG@10
+    # .463 → .498 (person questions .394 → .462, n=21), and EngramaBench en/ko,
+    # LongMemEval en/ko and ko_rag identical to three decimals (renames are
+    # rare in chat; where they occur, Ebates → Rakuten, the pair is real).
+    rename_aliases: bool = True
+    rename_alias_weight: float = 0.8
     # deep answering ('깊이 묻기', ask --deep): the answer model may request up
     # to deep_rounds rounds of search/grep/read/links before answering; the
     # evidence those actions add is capped at deep_max_chars

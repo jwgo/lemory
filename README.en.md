@@ -145,27 +145,47 @@ indexing time); Haiku then grades blind with each benchmark's judge prompt.
 No API key was used (both roles ran as Haiku subagents), so read these as
 "Haiku answerer + Haiku grader", graded by a model, not by people. All
 numbers are on the **dev split**, the same questions the 0.4.0 defaults
-were tuned on (EngramaBench excepted: first run, never tuned on). Held-out
-splits exist and are unspent. Small n: read them as direction (roughly
-±0.08 at n=60).
+were tuned on (EngramaBench excepted: first run, never tuned on).
+EngramaBench (English and Korean) and HERB were also run once on their
+held-out questions, on a frozen tree (second table); the other held-out
+splits are unspent. Small n: read them as direction (roughly ±0.08 at
+n=60).
 
 | set | what it is | n | accuracy |
 |---|---|---|---|
 | LongMemEval-S (English, 2024) | about 50 chat sessions per question | 60 | **0.90** |
 | LongMemEval, Korean translation, pooled | all 940 sessions in ONE vault (harder than the official setting) | 60 | **0.78 to 0.83** (ceiling with the gold sessions handed over: 0.85 to 0.88) |
 | EngramaBench (2026-04) | 5 personas × 20 conversations, first run | 60 | **0.85** |
+| EngramaBench, Korean | the same set translated by Haiku (local only, not distributed) | 60 | **0.70** |
 | BEAM 100K (2025-10) | long single-user chats, ten memory abilities | 16 | **0.64** |
-| HERB (2025-06) | work material: Slack, meetings, PRs, docs | 14 | **0.38 to 0.43** |
+| HERB (2025-06) | work material: Slack, meetings, PRs, docs | 14 | **0.60** (entity cards on; 0.45 off) |
+
+Held-out (questions never used for tuning, measured once on a frozen tree):
+
+| set | n | accuracy | dev |
+|---|---|---|---|
+| EngramaBench (the other 3 personas) | 90 | **0.83** | 0.85 |
+| EngramaBench, Korean translation | 90 | **0.84** | 0.70 |
+| HERB (the other source documents) | 46 | **0.46** | 0.60 |
 
 Retrieval only (no LLM, dev): Korean pooled LongMemEval note_all@10 0.783 ·
 English LongMemEval 0.950 · ko_rag mrr@10 0.928 · AutoRAG nDCG@10 0.953 ·
 Ko-StrategyQA nDCG@10 0.763 (vector-only edges it there at 0.767). Search
 p50 is about 75 to 105 ms on the 940-session vault.
 
-- **Work material (HERB) is the weak spot.** Company and person questions
-  mostly fail: they need an ID-to-name join across artifacts.
-- Temporal questions across topics are the weakest conversational family
-  (0.67).
+- **Work material (HERB) is the weak spot**: 0.46 on held-out, below the
+  0.60 dev figure. Entity cards (on by default for a cloud answer model) get
+  most customer-ID-to-company questions right, but more than half of the
+  person and document-content questions still fail. Raising the cloud
+  answer budget from 20 to 40 chunks afterwards moved dev (51 questions)
+  from 0.44 to 0.54. That is a dev measurement taken after the held-out
+  run, so the held-out numbers do not include it.
+- **Korean trailed English on dev (0.70 vs 0.85) but not on held-out (0.84
+  vs 0.83).** Other personas, small n: read it as "the gap is smaller than
+  dev suggested", not as a fix.
+- Questions that connect facts the notes never state together (emergent
+  insight) are the weakest conversational family (held-out 0.50 English,
+  0.42 Korean).
 - Published LongMemEval-S results from memory vendors are self-reported and
   use different answer models and judges; we do not rank these numbers
   against them.
@@ -224,7 +244,10 @@ Answers (`ask`) need an answer model. With `ANTHROPIC_API_KEY` set, Claude
 one), an OpenAI key, a local Ollama / LM Studio server via
 `openai_base_url`, or on-device Gemma 4 after `pip install "lemory[llama]"`
 (llama-cpp-python has no prebuilt Windows wheels, so on Windows a local
-server is the easy route). With none of these, `ask` shows the
+server is the easy route). Without a key, start Ollama or LM Studio and
+put its address in the console's **설정 › 모델 › 답변 연결** (Settings ›
+Model › Answer connection); "연결 시험" (test) lists its models and saving
+turns answers on without a restart. With none of these, `ask` shows the
 best-matching notes instead. Model and search settings live in the
 console's **설정 Settings**.
 
@@ -541,10 +564,14 @@ shows live index progress.
   environment or `~/.lemory/env`
 
 Old bookmarks (`#/overview`, `#/knowledge`, `#/search`, `#/assistant`,
-`#/health`) redirect to the new screens. The screenshot below is the 0.3.0
-console.
+`#/health`) redirect to the new screens. Below is the 0.4 console on a
+fictional demo vault (the interface is in Korean).
 
-<img src="docs/assets/console-knowledge.png" alt="Knowledge tab of the 0.3.0 console: note detail, local graph, related notes" width="820">
+<img src="docs/assets/console-notes.png" alt="Console notes screen: folders and tags, a note in reading mode, backlinks and outgoing links" width="820">
+
+| | |
+|---|---|
+| **Today**: journal, recently edited, often opened<br><img src="docs/assets/console-today.png" width="420"> | **Graph**: colored by folder, wikilinks and mentions<br><img src="docs/assets/console-graph.png" width="420"> |
 
 ## Files vs rows: why this beats a memory API for personal knowledge
 
@@ -837,19 +864,23 @@ Search is local and LLM-free: single- to low-double-digit milliseconds on
 small vaults, p50 about 75 to 105 ms on the 940-session vault of the
 December 2026 measurements. One embedding call per query (cached), one
 generation call per `ask()` (more with `--deep`). The answer context is
-sized to the answer model automatically: 20 chunks / 40,000 chars for a
-cloud model, 8 / 14,000 for a local one.
+sized to the answer model automatically: 40 chunks / 40,000 chars for a
+cloud model, 8 / 14,000 for a local one. Questions that ask for exact
+wording get 8 / 14,000.
 
 ## Honesty section
 
 - **The December 2026 numbers are model-graded, dev-split and small-n.**
   Haiku answered and Haiku graded, on the very questions the 0.4.0 defaults
-  were tuned on (EngramaBench excepted); the held-out splits are unspent.
-- **Work material (HERB) is weak**: 0.38 to 0.43, with the answerable types
-  averaging 0.26 to 0.31. Company and person questions need IDs joined to
-  names across artifacts, and Lemory does not do that join well yet.
-- **Temporal questions across topics** are the weakest conversational
-  family (0.67).
+  were tuned on (EngramaBench excepted); only the EngramaBench (English and
+  Korean) and HERB held-out splits have been spent, once.
+- **Work material (HERB) is still weak**: entity cards lifted dev from 0.45
+  to 0.60 (14 questions), but held-out is 0.46 (46 questions); more than
+  half of the person and document-content questions still fail. With 40
+  chunks, dev (51 questions) is 0.44 → 0.54 (measured after the held-out
+  run, dev only).
+- **Questions that connect facts the notes never state together** are the
+  weakest conversational family (held-out 0.50 English, 0.42 Korean).
 - There is no public Korean long-term-memory QA benchmark, so there is no
   external Korean leaderboard; our Korean answer numbers come from an
   unofficial pooled setting of a machine-translated LongMemEval.

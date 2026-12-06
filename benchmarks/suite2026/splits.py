@@ -36,6 +36,9 @@ LME_DEV16 = ["1a8a66a6", "2788b940", "6d550036", "a1cc6108", "ba358f49", "e3038f
              "6613b389", "001be529", "07b6f563", "07741c44"]
 HERB_DEV_PRODUCTS = ["ActionGenie", "AutoTuneForce"]
 BEAM_DEV_VAULTS = [f"beam{i:02d}" for i in range(1, 6)]
+# the personas the seeded draw put on engrama's dev side; the Korean translation
+# must split the same way or a persona tuned on in one language leaks into the other
+ENGRAMA_DEV_VAULTS = ["carlos", "priya"]
 
 
 def _all(side: str):
@@ -66,6 +69,8 @@ FIXED: dict[str, tuple] = {
     "herb": (lambda q: q["vault"], _vault_in(HERB_DEV_PRODUCTS),
              "split by product: dev = ActionGenie, AutoTuneForce (burned); held-out = the other six"),
     "ko_rag": (lambda q: q["vault"], _all("dev"), "burned: all 300 tuned on"),
+    "engrama_ko": (lambda q: q["vault"], _vault_in(ENGRAMA_DEV_VAULTS),
+                   "mirrors engrama's seeded draw: dev = carlos, priya; held-out = diane, kai, sam"),
     "meme": (lambda q: q["vault"], _all("heldout"), "never tuned on"),
     "mtrag": (lambda q: q["vault"], _all("heldout"), "never tuned on"),
     "longmemeval_fresh": (lambda q: q["vault"], _all("heldout"),

@@ -132,7 +132,9 @@ export const api = {
   overview: () => json<T.Overview>('/api/overview'),
   system: () => withFixture('system', () => json<T.SystemInfo>('/api/system')),
   config: () => json<T.ConfigResponse>('/api/config'),
-  patchConfig: (changed: T.Tunables) => json<{changed: T.Tunables}>('/api/config', {method: 'PATCH', body: changed}),
+  patchConfig: (changed: T.Tunables) => json<{changed: T.Tunables; llm?: T.LlmStatus}>('/api/config', {method: 'PATCH', body: changed}),
+  /** Lists an Ollama / LM Studio server's chat models; never generates. */
+  probeAnswerServer: (base_url: string) => json<T.AnswerProbe>('/api/answer/probe', {body: {base_url}}),
   /** null when the server predates live progress (contract §5). */
   indexProgress: async (): Promise<T.IndexProgress | null> => {
     try {
@@ -174,7 +176,7 @@ export const api = {
   legacySearch: (q: string, k = 8, mode = 'hybrid') => json<T.LegacyHit[]>(`/search${qs({q, k, mode})}`),
   legacyAsk: (question: string, k = 8) => json<{answer: string; sources: T.LegacyHit[]}>('/ask', {body: {question, k}}),
   async askStream(
-    body: {question: string; k?: number; scope?: T.SearchScope; history?: Array<{role: 'user' | 'assistant'; content: string}>},
+    body: {question: string; k?: number; scope?: T.SearchScope; history?: Array<{role: 'user' | 'assistant'; content: string}>; session?: string},
     onFrame: (f: T.AskFrame) => void,
     signal?: AbortSignal,
   ): Promise<void> {

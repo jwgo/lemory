@@ -36,9 +36,11 @@ def is_enumeration_query(query: str) -> bool:
 
 
 def adaptive_k(query: str, k: int, multiplier: float = 2.0, cap: int = 24) -> int:
-    """Retrieval depth for a query: widened for enumeration/count questions."""
+    """Retrieval depth for a query: widened for enumeration/count questions,
+    up to `cap`. Widening never narrows: a base depth already above the cap
+    is kept as is (a list question must not see fewer chunks than a lookup)."""
     if multiplier > 1.0 and is_enumeration_query(query):
-        return min(cap, max(k, int(round(k * multiplier))))
+        return max(k, min(cap, int(round(k * multiplier))))
     return k
 
 

@@ -12,7 +12,7 @@ import type {AskSource} from '../../api/types';
 import {href} from '../../app/router';
 import {Highlighted, NeedsServerUpdate, SignalBadges} from '../../components/common';
 import {NoteMarkdown} from '../../components/NoteMarkdown';
-import {CITE_PATTERN, citeNumbers, cleanHeading, relScore, scopeChips, type Turn} from './logic';
+import {CITE_PATTERN, citeNumbers, cleanHeading, relScore, scopeChips, visibleSources, type Turn} from './logic';
 
 export interface TurnActions {
   onOpenSource: (s: AskSource) => void;
@@ -84,7 +84,7 @@ function SourceRows({sources, cited, onOpen, showCited}: {sources: AskSource[]; 
   const scores = sources.map((s) => s.score);
   return (
     <ol className="lm-rows lm-ask-sources">
-      {sources.map((s) => {
+      {visibleSources(sources, cited).map((s) => {
         const heading = cleanHeading(s.title, s.heading);
         const isCited = cited.includes(s.n);
         return (
@@ -134,7 +134,7 @@ export const TurnView = memo(function TurnView({turn, actions, isLast, ...ui}: {
             <strong>답변 모델이 없어 관련 노트만 보여드려요.</strong>{' '}
             {ui.llmHint ?? '설정에서 답변 모델을 연결하면 출처를 단 답변을 받을 수 있어요.'}
           </p>
-          <a className="lm-ask-inline-link" href={href('settings')}>
+          <a className="lm-ask-inline-link" href={href('settings', '', {section: 'model'})}>
             <Icon icon={Settings} size="xsm" /> 설정에서 연결하기
           </a>
         </div>

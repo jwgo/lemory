@@ -2,6 +2,69 @@
 
 All notable changes to Lemory. Dates are the merge date of the release.
 
+## Unreleased
+
+- **Cloud answers read up to 40 chunks (was 20).** At 20, the chunk cap
+  ended the context before the 40,000-char budget did (about half the
+  chars went unused). The char budget is unchanged, and the first 20 chunks
+  are the same as before. Questions that ask for exact wording, and local
+  models, keep 8 chunks / 14,000 chars. Input tokens per cloud answer
+  roughly double (HERB dev mean context 17.8k → 28.9k chars). Measured
+  after the held-out run, on dev only, with a Haiku answerer and a Haiku
+  grader: HERB (n=51) .44 → .54 (22 better, 11 worse, 18 tie); EngramaBench
+  Korean (n=60) .75 → .77 (3 better, 2 worse), i.e. flat.
+- **List questions are never narrowed.** Widening for list and count
+  questions (`adaptive_list_k`) used to cap the depth at 24 even when the
+  base depth was higher, so a list question could see fewer chunks than a
+  plain lookup. Widening now only ever adds.
+- **Entity cards on for cloud answers.** When a cloud model answers
+  (Claude, Gemini, OpenAI's API), a hit that names another note by its exact
+  title or ID (`CUST-0079`, a person note) now gets that note appended as a
+  labelled card (`entity_cards_cloud`, default on; `entity_cards` still
+  forces cards for every model). Card slots now rotate across note folders
+  (`entity_cards_mix_kinds`): in work chat every message names its author,
+  and person cards used to take every slot, so the customer a bug report
+  named once, whose card holds the company, never got one. Up to 24 cards
+  (`entity_cards_max`, was 8) inside the cards' own budget share. Measured on
+  HERB dev (Haiku answerer and grader, n=14, directional): .45 → .60,
+  company questions 0 → .70. Local models keep cards off.
+- **EngramaBench, Korean.** `benchmarks/suite2026/ds_engrama_ko.py` loads a
+  local Korean machine translation of EngramaBench (same ids and gold, split
+  mirrored on the English set's personas). The translation itself is not
+  distributed.
+- **Answers without an API key, set up in the console.** Settings › 모델 ›
+  답변 연결 takes an Ollama or LM Studio address, tests it by listing its
+  models (nothing is generated), and applies it at once: only the answer
+  client is rebuilt, the loaded embedder stays (`POST /api/answer/probe`;
+  `openai_llm_model` is now a console setting). Windows is no longer told to
+  `pip install "lemory[llama]"`, which needs a compiler there. The 묻기
+  screen's "설정에서 연결하기" link now opens that section.
+- **묻기 threads are kept.** Each answered turn is appended to one session
+  note per thread in `chats/` (`<date> 묻기 <id>.md`, same
+  `assistant_log_sessions` toggle), citations turned into wikilinks. ask()
+  never cites those notes (`ask_skip_ask_logs`): an answer must not vouch
+  for itself. Search still finds them.
+- **`[[folder/note]]` links resolve.** Obsidian's path link format now makes
+  graph edges and is no longer reported as a broken link (a trailing path
+  two notes share resolves to neither).
+- **One `lemory doctor`.** Two commands had the same name and the fuller one
+  was never reached; they are merged (vault, index integrity, search probe,
+  FTS5, embedder, Kiwi, answer model). It no longer sends a billed "ping" to
+  the answer model; it reads who answers instead.
+- **Rename aliases.** A stated rename ("renaming the product from X to Y",
+  "Y (formerly X)", "X에서 Y로 이름 변경") lets a query naming one side search
+  the other as a fused variant (`rename_aliases`, on; zero LLM). Retrieval
+  only, dev, same snapshot off → on: HERB nDCG@10 .463 → .498 (person
+  questions .394 → .462); EngramaBench en/ko, LongMemEval en/ko and ko_rag
+  unchanged.
+- 묻기 no longer lists the same note twice with the same excerpt (an
+  index-time metadata chunk is folded into the note's row unless cited).
+- **First held-out numbers.** With the tree frozen at `d4cf35f`, the
+  held-out halves of EngramaBench, its Korean translation and HERB were
+  answered and graded once (Haiku answerer + Haiku grader, self-measured):
+  .83 (n=90), .84 (n=90) and .46 (n=46), against dev .85, .70 and .60.
+  The other held-out halves stay unspent. BENCHMARKS §15.
+
 ## 0.4.0 · 2026-12-05 · Claude answers, a Korean second brain, a rebuilt console, public memory suites
 
 **What a 0.3.0 user gets.** Answers can come from Claude (Haiku by default)

@@ -164,12 +164,19 @@ STANDING_LABEL = "📌 사용자 지침 (standing instruction / preference the u
 
 # --------------------------------------------------------- context budget
 # auto budgets (cfg.ask_k / cfg.ask_context_chars = 0): a cloud answer model
-# reads 20 chunks / 40k chars, a local or small model 8 / 14k (the old fixed
+# reads 40 chunks / 40k chars, a local or small model 8 / 14k (the old fixed
 # default). Measured with a Haiku answerer (20-60 questions each, directional):
 # 24 chunks instead of 8 moved HERB .24 → .33 and Korean multi-session 0/6 →
 # 2/6, MEME flat, but verbatim-recitation questions went 2/2 → 0/2 · so a
 # question that explicitly asks for exact wording keeps the tight budget.
-CLOUD_BUDGET = (20, 40000)
+# The cloud chunk cap then went 20 → 40: at 20 the chunk cap, not the 40k
+# chars, ended the context (about half the chars used). Gold units in the
+# answer context, dev split, zero LLM: EngramaBench .686 → .788, its Korean
+# translation .622 → .724, HERB gold answer strings 88 → 119 of 155. Haiku
+# answers (dev, paired): HERB .44 → .54 (n=51), Korean EngramaBench .75 →
+# .77 (n=60, flat). About twice the input tokens per cloud answer; the
+# first 20 chunks are unchanged.
+CLOUD_BUDGET = (40, 40000)
 LOCAL_BUDGET = (8, 14000)
 _VERBATIM_RE = re.compile(
     r"verbatim|word[- ]for[- ]word|exact (?:words?|wording|phrasing)"
@@ -198,6 +205,15 @@ def cloud_answerer(engine: "Engine") -> bool:
     if lp in ("anthropic", "gemini"):
         return True
     return lp == "openai" and not (getattr(cfg, "openai_base_url", "") or "").strip()
+
+
+def cards_enabled(engine: "Engine") -> bool:
+    """Entity cards for this answer: cfg.entity_cards forces them on;
+    cfg.entity_cards_cloud turns them on when a cloud model answers."""
+    cfg = engine.cfg
+    if getattr(cfg, "entity_cards", False):
+        return True
+    return bool(getattr(cfg, "entity_cards_cloud", False)) and cloud_answerer(engine)
 
 
 def ask_budget(engine: "Engine", question: str = "",
@@ -283,6 +299,12 @@ def compose(engine: "Engine", question: str,
     budget; `extra` (deep-mode evidence) follows everything, numbered on."""
     if max_chars is None:
         max_chars = ask_budget(engine, question)[1]
+    if getattr(engine.cfg, "ask_skip_ask_logs", True):
+        # a logged 묻기 thread restates earlier AI answers: citing it would
+        # let an answer vouch for itself (it stays findable by search)
+        from ..ingestion.chat_import import is_ask_log
+
+        hits = [h for h in hits if not is_ask_log(engine.cfg, h.path)]
     pins = standing_hits(engine, question)
     if pins:
         ids = {p.chunk_id for p in pins}
@@ -315,13 +337,13 @@ def compose(engine: "Engine", question: str,
             neighbor_chars=engine.cfg.context_neighbor_chars
             if engine.cfg.context_neighbors else 0,
             turn_neighbor_chars=engine.cfg.context_neighbor_chars)
-        if getattr(engine.cfg, "entity_cards", False):
+        if cards_enabled(engine):
             from .entity_cards import entity_cards
 
             share = float(getattr(engine.cfg, "entity_cards_share", 0.15) or 0.0)
             room = min(int(max_chars * share), max_chars - len(context))
             cards = entity_cards(engine, hits, room,
-                                 int(getattr(engine.cfg, "entity_cards_max", 8) or 0))
+                                 int(getattr(engine.cfg, "entity_cards_max", 24) or 0))
             if cards:
                 context = context + "\n" + build_context(
                     cards, max_chars=10**9, start=len(hits) + 1)

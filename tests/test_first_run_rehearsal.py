@@ -179,6 +179,28 @@ def test_doctor_shows_a_bracketed_vault_path_intact(cli_env, monkeypatch):
     assert str(v) in r.output.replace("\n", ""), r.output
 
 
+def test_doctor_is_one_command_and_never_calls_the_answer_model(cli_env, monkeypatch):
+    """Two `doctor` commands were registered and the fuller one was never
+    reached; the live one pinged the answer model (a billed call)."""
+    import typer.main
+
+    import lemory.providers as providers
+
+    class _NoGenerate(_FakeClient):
+        def generate(self, *a, **kw):
+            raise AssertionError("doctor must not call the answer model")
+
+    monkeypatch.setattr(providers, "create_client", lambda cfg: _NoGenerate())
+    names = [c.name or c.callback.__name__ for c in cli.app.registered_commands]
+    assert names.count("doctor") + names.count("doctor_cmd") == 1
+    v, _ = cli_env
+    assert run("index", "--vault", v).exit_code == 0
+    r = run("doctor", "--vault", v)
+    assert r.exit_code == 0, r.output
+    assert "search:" in r.output and "답변 모델" in r.output
+    assert typer.main.get_command(cli.app).commands["doctor"]
+
+
 def test_malformed_config_is_a_message_for_doctor_and_restore(cli_env, tmp_path, monkeypatch):
     v, _ = cli_env
     (v / "lemory.toml").write_text('[lemory\nvault = "x\n', encoding="utf-8")

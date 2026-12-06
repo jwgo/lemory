@@ -28,6 +28,9 @@ class AskStreamBody(BaseModel):
     scope: dict[str, Any] | None = None
     history: list[dict[str, Any]] | None = None
     deep: bool = False  # '깊이 묻기': {"step"} progress frames, then the usual frames
+    # the console's thread id: an answered turn is appended to that thread's
+    # session note (assistant_log_sessions); None = not logged (API callers)
+    session: str | None = Field(default=None, max_length=64)
 
 
 def _frame(obj: dict[str, Any]) -> str:
@@ -121,8 +124,17 @@ def register(app: FastAPI, engine: Engine, state: dict[str, Any]) -> None:
                                    client=_client(request), deep=body.deep)
 
         def gen():
+            sources: list[dict] = []
             try:
                 for f in frames:
+                    if "sources" in f:
+                        sources = f["sources"]
+                    if f.get("done") and body.session and not f.get("no_llm") and f.get("answer"):
+                        try:  # capture never breaks the stream
+                            f = {**f, "logged": engine.log_ask(body.session, body.question,
+                                                               f["answer"], sources)}
+                        except Exception:
+                            log.warning("ask session logging failed", exc_info=True)
                     yield _frame(f)
             except GeneratorExit:  # client went away: stop generating
                 frames.close()

@@ -12,6 +12,7 @@ import {CopyBlock} from '../../components/CopyBlock';
 import {ErrorState, errorText, LoadingRows, useNotify} from '../../components/common';
 import {useSystem} from '../../app/server';
 import {ANSWER_MODELS, initialWarm, pickVoice, reduceWarm, VOICE_KEY, WARM_STAGES, type StageStatus, type WarmState} from './logic';
+import {AnswerConnect} from './AnswerConnect';
 import {Group, KV, SectionHead, StatusLine} from './parts';
 
 const FALLBACK_SIZES = ['E4B', 'E2B'];
@@ -74,12 +75,15 @@ export function ModelSection() {
   const dim = Number(ro.embed_dim ?? sys?.embed_dim ?? 0) || (backend === 'llamacpp' ? 1024 : 384);
   const embedDetail = cloud ? `${dim}d · ${provider} 클라우드` : backend === 'llamacpp' ? `${dim}d · llama.cpp GPU` : `${dim}d · fastembed · 무컴파일`;
   const rerankOn = Boolean(ro.reranker ?? sys?.features?.reranker);
+  const win = sys?.platform === 'win32';
 
   return (
     <>
-      <SectionHead title="모델" intro="답변은 이 기기에서 만들어요. 임베딩·리랭커 설정은 검색 항목에서 바꿀 수 있어요." />
+      <SectionHead title="모델" intro="누가 답할지 고르고, 검색 모델을 확인해요. 임베딩·리랭커 설정은 검색 항목에서 바꿀 수 있어요." />
 
-      <Group title="답변 모델" description="지식베이스 위에서 답을 만드는 온디바이스 모델이에요. 바로 바뀌고 lemory.toml에 기록돼요.">
+      <AnswerConnect />
+
+      <Group title="온디바이스 답변 모델 (선택)" description="서버 없이 이 기기에서 바로 답하는 모델이에요. 바로 바뀌고 lemory.toml에 기록돼요.">
         {assistant.isPending ? (
           <LoadingRows rows={2} height={72} />
         ) : (
@@ -115,11 +119,15 @@ export function ModelSection() {
         ) : (
           <div className="lm-settings-install">
             <StatusLine on={false} warn label="미설치 · 검색·임베딩은 이것 없이도 동작해요" />
-            {(st?.reason || unavailableReason) ? <p className="lm-settings-help">{st?.reason || unavailableReason}</p> : null}
-            <div className="lm-copylist">
-              <CopyBlock label="답변 모델 설치" text={'pip install "lemory[llama]"'} />
-              <CopyBlock label="음성까지 쓰려면" text={'pip install "lemory[assistant]"'} />
-            </div>
+            {!win && (st?.reason || unavailableReason) ? <p className="lm-settings-help">{st?.reason || unavailableReason}</p> : null}
+            {win ? (
+              <p className="lm-settings-help">Windows에서는 이 설치에 C++ 컴파일러가 필요해요. 대신 위 '답변 연결'로 Ollama나 LM Studio를 쓰세요.</p>
+            ) : (
+              <div className="lm-copylist">
+                <CopyBlock label="답변 모델 설치" text={'pip install "lemory[llama]"'} />
+                <CopyBlock label="음성까지 쓰려면" text={'pip install "lemory[assistant]"'} />
+              </div>
+            )}
             <div>
               <Button size="sm" label="다시 확인" onClick={() => void assistant.refetch()} isLoading={assistant.isFetching} />
             </div>
